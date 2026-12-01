@@ -108,7 +108,7 @@ let mockChannel: "stable" | "edge" = "stable";
 const updateSubs = new Set<(text: string) => void>();
 let mockRemoteOn = false;
 let mockLeaders: string[] = [];
-let mockBuffered: string[] = [];
+let mockBuffered: string[] = ["usb-Shenzhen_jiayz_photo_industrial_Ltd_BY-V10_433037373930332E-01", "pci-0000_2f_00.1"];
 let mockClockProblems: ClockProblem[] = [
   {
     card: "usb-1532_Razer_BlackShark_V2_Pro_2.4_O001000007-00",
@@ -389,6 +389,10 @@ export const mockIpc: Ipc = {
     mockBuffered = mockBuffered.filter((l) => l !== card);
     if (fix === "lead") mockLeaders = [...mockLeaders, card];
     if (fix === "buffer") mockBuffered = [...mockBuffered, card];
+    return Promise.resolve();
+  },
+  clockResetBuffers: () => {
+    mockBuffered = [];
     return Promise.resolve();
   },
   onClockProblem: () => () => {},

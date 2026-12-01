@@ -33,6 +33,7 @@ usage: linuxmeeter ctl <command> [args]
   clock-lead <card>              let that card set the clock (restarts PipeWire)
   clock-buffer <card>            let it follow with a larger buffer (restarts PipeWire)
   clock-follow <card>            undo clock-lead / clock-buffer
+  clock-reset-buffers            remove every buffer rule (restarts PipeWire)
   export <file>                  save all profiles and settings to a file
   import <file>                  restore such a file
   profile <name>                 switch profile (a new name copies the current mixer)
@@ -133,6 +134,8 @@ pub enum Action {
     Clock,
     /// Give a sound card a clock fix (None = remove it); restarts audio.
     ClockFix(String, Option<crate::clock::Fix>),
+    /// Remove every larger-buffer rule; restarts audio.
+    ClockResetBuffers,
     /// Write a backup of everything to this file.
     Export(String),
     /// Restore a backup file.
@@ -336,6 +339,7 @@ pub fn parse(args: &[String], state: &AppState) -> Result<Action, String> {
         ),
         "show" => Ok(Action::Show),
         "clock" => Ok(Action::Clock),
+        "clock-reset-buffers" => Ok(Action::ClockResetBuffers),
         "device-volume" => match rest.first().map(String::as_str) {
             Some(step @ ("up" | "down" | "mute")) => Ok(Action::DeviceVolume(step.to_string())),
             _ => Err("`device-volume` needs up, down or mute".into()),

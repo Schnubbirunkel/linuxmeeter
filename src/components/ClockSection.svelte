@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { ipc, type ClockInfo } from "../lib/ipc";
+  import { mixer } from "../lib/state/mixer.svelte";
 
   let info = $state<ClockInfo | null>(null);
   let busy = $state(false);
@@ -8,6 +9,25 @@
   onMount(() => {
     void ipc.getClock().then((c) => (info = c));
   });
+
+  let confirmReset = $state(false);
+
+  /** The device's name for a card ("usb-…-00" -> "Razer BlackShark V2 Pro"). */
+  function nameOf(card: string): string {
+    const d = mixer.devices.find((x) => x.nodeName.includes(`.${card}.`) || x.nodeName.endsWith(`.${card}`));
+    return d?.description ?? card;
+  }
+
+  async function resetBuffers() {
+    busy = true;
+    try {
+      await ipc.clockResetBuffers();
+      info = await ipc.getClock();
+    } finally {
+      busy = false;
+      confirmReset = false;
+    }
+  }
 
   async function follow(card: string) {
     busy = true;
@@ -30,13 +50,31 @@
   <div class="list">
     {#each [...info.leaders.map((c) => ({ card: c, tag: "sets the clock" })), ...info.buffered.map((c) => ({ card: c, tag: "larger buffer" }))] as { card, tag } (card)}
       <div class="row">
-        <span class="card" title={card}>{card}</span>
+        <span class="card" title={card}>{nameOf(card)}</span>
         <span class="tag">{tag}</span>
         <button class="cmd" disabled={busy} title="Remove linuxmeeter's rule; restarts PipeWire and linuxmeeter" onclick={() => follow(card)}>
           UNDO
         </button>
       </div>
     {/each}
+  </div>
+{/if}
+{#if info && info.buffered.length}
+  <div class="row">
+    <span class="hint grow">
+      {#if confirmReset}
+        Remove all {info.buffered.length} buffer rule{info.buffered.length === 1 ? "" : "s"}? PipeWire and linuxmeeter
+        restart — audio stops for a few seconds. Clock rules stay.
+      {:else}
+        Buffer rules add a little delay on those devices. Remove them all if they were set by mistake.
+      {/if}
+    </span>
+    {#if confirmReset}
+      <button class="cmd" disabled={busy} onclick={resetBuffers}>RESTART AUDIO</button>
+      <button class="cmd" disabled={busy} onclick={() => (confirmReset = false)}>CANCEL</button>
+    {:else}
+      <button class="cmd" disabled={busy} onclick={() => (confirmReset = true)}>RESET BUFFERS</button>
+    {/if}
   </div>
 {/if}
 
@@ -76,6 +114,10 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .grow {
+    flex: 1;
+    margin-top: 0;
   }
   .tag {
     font-size: 10px;

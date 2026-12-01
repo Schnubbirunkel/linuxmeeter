@@ -1,5 +1,10 @@
 Fork of [dslapelis/linuxmeeter](https://github.com/dslapelis/linuxmeeter).
 
+## New in 0.6.3
+
+- **Clock helper: no more false alarms at start.** Building the mixer, PipeWire restarting or a device waking up (a TV over HDMI, for example) makes followers count a short burst of errors. That was enough for a warning — every start. Now a device is only reported when its errors keep climbing for 30 s, and never in the first minute after start.
+- **Reset buffers**: Settings → Clock shows the devices by name and has *RESET BUFFERS*, which removes every larger-buffer rule at once (clock rules stay). Single rules still have *UNDO*. Command line: `linuxmeeter ctl clock-reset-buffers`.
+
 ## New in 0.6.2
 
 - **Clock helper: no more tie between two leaders.** When a device drops out following a device that already sets the clock on purpose (e.g. a wireless lavalier following a headset that was given the clock), giving it the clock too would only tie the two — one of them would drop out again. The helper now offers a **larger buffer** for that device instead (ALSA period and headroom 1024): it keeps following, cleanly, with a little more delay on that device only. The banner also names the device it follows. Settings → Clock lists both kinds of rule; `ctl clock-buffer <card>` does it from the command line.

@@ -53,6 +53,17 @@ fn clock_fix(app: tauri::AppHandle, card: String, fix: Option<clock::Fix>) -> Re
     Ok(())
 }
 
+/// Remove every larger-buffer rule, then restart PipeWire and linuxmeeter.
+#[tauri::command]
+fn clock_reset_buffers(app: tauri::AppHandle) -> Result<(), String> {
+    if clock::clear_buffers()? == 0 {
+        return Ok(());
+    }
+    clock::restart_audio_and_app(std::process::id())?;
+    app.exit(0);
+    Ok(())
+}
+
 // ---- phone remote ---------------------------------------------------------------
 
 /// Turn the phone remote on (new key on first use) or off.
@@ -645,6 +656,23 @@ impl Ctl {
                 }
                 format!("ok: {out}")
             }
+            Ok(control::Action::ClockResetBuffers) => {
+                match clock::clear_buffers() {
+                    Ok(0) => "ok: no buffer rules".into(),
+                    Ok(n) => match clock::restart_audio_and_app(std::process::id()) {
+                        Ok(()) => {
+                            let h = self.handle.clone();
+                            std::thread::spawn(move || {
+                                std::thread::sleep(Duration::from_millis(200));
+                                h.exit(0);
+                            });
+                            format!("ok: removed {n} buffer rule(s); restarting PipeWire and linuxmeeter")
+                        }
+                        Err(e) => format!("error: {e}"),
+                    },
+                    Err(e) => format!("error: {e}"),
+                }
+            }
             Ok(control::Action::ClockFix(card, fix)) => {
                 if let Err(e) = clock::set_fix(&card, fix) {
                     return format!("error: {e}");
@@ -1029,6 +1057,7 @@ fn main() {
             get_clock,
             dismiss_clock,
             clock_fix,
+            clock_reset_buffers,
             new_remote_key,
             get_remote,
             install_update,

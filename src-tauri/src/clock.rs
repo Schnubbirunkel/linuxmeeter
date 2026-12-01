@@ -31,6 +31,13 @@ const INTERVAL: Duration = Duration::from_secs(10);
 /// New errors per interval that count as "dropping out" (the headset that
 /// prompted this made hundreds a second).
 const THRESHOLD: u64 = 20;
+/// Consecutive intervals over the threshold before a device is reported. A
+/// device that cannot follow drops out continuously; a burst while the graph
+/// is built, a device wakes up or a USB controller hiccups does not.
+const STRIKES: u32 = 3;
+/// No reports this long after start: linuxmeeter building its graph (and
+/// PipeWire restarting before it) makes every follower count a few errors.
+const GRACE: Duration = Duration::from_secs(60);
 const LEADER_PRIORITY: u32 = 3000;
 /// ALSA period size and headroom (frames) for the buffer fix.
 const BUFFER_FRAMES: u32 = 1024;
@@ -154,6 +161,8 @@ impl Clock {
             .name("lm-clock".into())
             .spawn(move || {
                 let mut last: HashMap<String, u64> = HashMap::new();
+                let mut strikes: HashMap<String, u32> = HashMap::new();
+                let started = std::time::Instant::now();
                 loop {
                     std::thread::sleep(INTERVAL);
                     let Some(text) = run_pw_top() else {
@@ -178,6 +187,10 @@ impl Clock {
                     };
                     let found = detect(&stats, &last, &app, &cards, &driver_leads);
                     last = stats.iter().map(|s| (s.name.clone(), s.errors)).collect();
+                    let found = confirm(found, &mut strikes);
+                    if started.elapsed() < GRACE {
+                        continue;
+                    }
                     let dismissed = watcher.dismissed.lock().expect("lock").clone();
                     let mut problems = watcher.problems.lock().expect("lock");
                     for p in found {
@@ -309,6 +322,20 @@ fn detect(
     out
 }
 
+/// Keep only problems seen in `STRIKES` consecutive samples; `strikes` counts
+/// per card and forgets a card as soon as a sample is clean.
+fn confirm(found: Vec<Problem>, strikes: &mut HashMap<String, u32>) -> Vec<Problem> {
+    strikes.retain(|card, _| found.iter().any(|p| &p.card == card));
+    found
+        .into_iter()
+        .filter(|p| {
+            let n = strikes.entry(p.card.clone()).or_insert(0);
+            *n += 1;
+            *n >= STRIKES
+        })
+        .collect()
+}
+
 // ---- the WirePlumber rule ------------------------------------------------------
 
 fn rule_path() -> PathBuf {
@@ -407,6 +434,22 @@ pub fn set_fix(card: &str, fix: Option<Fix>) -> Result<(), String> {
     if let Some(f) = fix {
         list.push((card.to_string(), f));
     }
+    write_entries(&list)
+}
+
+/// Remove every larger-buffer rule (lead rules stay). Returns how many.
+pub fn clear_buffers() -> Result<usize, String> {
+    let mut list = entries();
+    let before = list.len();
+    list.retain(|(_, f)| *f != Fix::Buffer);
+    let removed = before - list.len();
+    if removed > 0 {
+        write_entries(&list)?;
+    }
+    Ok(removed)
+}
+
+fn write_entries(list: &[(String, Fix)]) -> Result<(), String> {
     let path = rule_path();
     if list.is_empty() {
         return match std::fs::remove_file(&path) {
@@ -417,7 +460,7 @@ pub fn set_fix(card: &str, fix: Option<Fix>) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::write(&path, rule_text(&list))
+    std::fs::write(&path, rule_text(list))
         .map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 
@@ -628,6 +671,33 @@ S   53      0      0    ---     ---   ---   ---     0                  bluez_mid
         assert!(lav_rule.contains("api.alsa.period-size = 1024"));
         assert!(lav_rule.contains("api.alsa.headroom = 1024"));
         assert!(!lav_rule.contains("priority.driver"), "{text}");
+    }
+
+    /// A burst (startup, a device waking up) is not reported; only errors
+    /// that keep coming are.
+    #[test]
+    fn only_lasting_errors_are_confirmed() {
+        let p = |card: &str| Problem {
+            card: card.into(),
+            description: card.into(),
+            nodes: vec![],
+            errors: 100,
+            follows: None,
+            remedy: Fix::Lead,
+        };
+        let mut strikes = HashMap::new();
+        assert!(confirm(vec![p("tv"), p("lav")], &mut strikes).is_empty());
+        // The TV burst is over; the lavalier keeps dropping out.
+        assert!(confirm(vec![p("lav")], &mut strikes).is_empty());
+        assert!(
+            confirm(vec![], &mut strikes).is_empty(),
+            "a clean sample resets"
+        );
+        assert!(confirm(vec![p("lav")], &mut strikes).is_empty());
+        assert!(confirm(vec![p("lav")], &mut strikes).is_empty());
+        let out = confirm(vec![p("lav")], &mut strikes);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].card, "lav");
     }
 
     #[test]

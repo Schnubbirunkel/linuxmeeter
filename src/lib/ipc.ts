@@ -115,6 +115,8 @@ export interface Ipc {
   dismissClock(card: string): Promise<void>;
   /** Give `card` a clock fix (null = remove it). Restarts PipeWire and the app. */
   clockFix(card: string, fix: ClockFix | null): Promise<void>;
+  /** Remove every larger-buffer rule (lead rules stay). Restarts PipeWire and the app. */
+  clockResetBuffers(): Promise<void>;
   onClockProblem(cb: (p: ClockProblem) => void): () => void;
   /** Phone remote: state, on/off, new key. */
   getRemote(): Promise<RemoteInfo>;
@@ -186,6 +188,7 @@ function tauriIpc(): Ipc {
     getClock: () => invoke("get_clock"),
     dismissClock: (card) => invoke("dismiss_clock", { card }),
     clockFix: (card, fix) => invoke("clock_fix", { card, fix }),
+    clockResetBuffers: () => invoke("clock_reset_buffers"),
     onClockProblem: (cb) => {
       const un = event.then((e) => e.listen<ClockProblem>("clock_problem", (ev) => cb(ev.payload)));
       return () => void un.then((f) => f());

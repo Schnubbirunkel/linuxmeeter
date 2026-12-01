@@ -276,7 +276,10 @@ bus uses that is a follower (`+`) and gained ≥ 20 errors is reported (banner, 
 If the driver the follower is listed under already leads (its card has our lead rule, or
 `pw-dump` shows `priority.driver` ≥ 3000), a second leader would only tie, so the
 remedy is `Fix::Buffer` instead: `api.alsa.period-size`/`headroom` = 1024 for that card
-(`# buffer:` entries in the same file, `ctl clock-buffer`).
+(`# buffer:` entries in the same file, `ctl clock-buffer`, `clock_reset_buffers` /
+`ctl clock-reset-buffers` removes them all). Reports need `STRIKES` (3) consecutive bad
+samples and none come in the first `GRACE` (60 s): startup and wake-up bursts are not
+dropouts.
 
 Volume keys (`volkeys.rs`): a profile's `volume_device` (an `alsa_output…` node name,
 `SetVolumeDevice`, `ctl volume-keys`) is what the keyboard volume keys / headset wheel
