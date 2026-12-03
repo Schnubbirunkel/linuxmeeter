@@ -1,5 +1,12 @@
 Fork of [dslapelis/linuxmeeter](https://github.com/dslapelis/linuxmeeter).
 
+## New in 0.6.4
+
+- **Tray: left click opens the mixer**, right click opens the menu. Before, a left click could only open the menu.
+- **Starts without a tray**: on a desktop with no system tray (no StatusNotifier service) linuxmeeter now starts anyway. Closing the window then quits, since nothing could bring it back.
+- **Safer updates**: the in-app updater only installs packages from this repository's GitHub releases, for your system, with a sha256 checksum that is checked again as root right before installing.
+- **Safer phone remote**: constant-time key check, WebSocket origin check, at most 8 phones, carrier-grade-NAT addresses only over Tailscale, and phones can switch only to saved profiles. `app.toml`, which holds the remote key, is now readable by you only.
+
 ## New in 0.6.3
 
 - **Clock helper: no more false alarms at start.** Building the mixer, PipeWire restarting or a device waking up (a TV over HDMI, for example) makes followers count a short burst of errors. That was enough for a warning — every start. Now a device is only reported when its errors keep climbing for 30 s, and never in the first minute after start.
