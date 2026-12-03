@@ -1221,6 +1221,10 @@ impl Engine {
                 self.send_state();
             }
             EngineCommand::DeleteProfile { name } => {
+                // Same cleaning as every other name: no "../" out of profiles/.
+                let Some(name) = lm_protocol::clean_profile_name(&name) else {
+                    return;
+                };
                 if name == self.app.profile_name {
                     return;
                 }

@@ -4,19 +4,27 @@
 //! commands in.
 //!
 //! Off by default. Every request needs the random key from the QR code, and
-//! only addresses from the local network (or loopback / Tailscale-style
-//! 100.64/10) are served, even if the port is forwarded by accident.
+//! only addresses from the local network (or loopback) are served, even if
+//! the port is forwarded by accident. 100.64/10 is Tailscale's range but also
+//! carrier-grade NAT, where it holds other customers of the same ISP, so it
+//! is only served on a connection that arrived on a `tailscale*` interface.
+//!
+//! The page and socket are plain HTTP: anyone who can read this network's
+//! traffic can read the key. That is the trade for a QR code that opens
+//! without certificate warnings; the key is replaced from Settings.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
+use axum::extract::connect_info::Connected;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use axum::serve::IncomingStream;
 use axum::Router;
 use lm_protocol::{AppState, EngineCommand, MeterFrame, Target};
 use serde::{Deserialize, Serialize};
@@ -24,6 +32,10 @@ use tokio::sync::{broadcast, watch};
 
 const PAGE: &str = include_str!("remote.html");
 pub const DEFAULT_PORT: u16 = 8723;
+/// Phones at once; more get 503.
+const MAX_CLIENTS: usize = 8;
+/// The page only sends small JSON commands.
+const MAX_MESSAGE: usize = 4096;
 
 /// Commands from the phone.
 #[derive(Debug, Deserialize)]
@@ -144,14 +156,11 @@ impl Remote {
                 .route("/", get(page))
                 .route("/ws", get(ws))
                 .with_state(inner);
-            let served = axum::serve(
-                listener,
-                app.into_make_service_with_connect_info::<SocketAddr>(),
-            )
-            .with_graceful_shutdown(async move {
-                let _ = stop.wait_for(|s| *s).await;
-            })
-            .await;
+            let served = axum::serve(listener, app.into_make_service_with_connect_info::<Peer>())
+                .with_graceful_shutdown(async move {
+                    let _ = stop.wait_for(|s| *s).await;
+                })
+                .await;
             if let Err(e) = served {
                 tracing::error!("remote server stopped: {e}");
             }
@@ -239,16 +248,28 @@ fn lan_ip() -> IpAddr {
         .unwrap_or(IpAddr::from([127, 0, 0, 1]))
 }
 
-/// Local network, loopback, link-local, or CGNAT/Tailscale (100.64/10).
+/// Both ends of a connection: where the phone is, and which of our
+/// addresses (so which interface) it reached.
+#[derive(Clone, Copy, Debug)]
+struct Peer {
+    remote: SocketAddr,
+    local: Option<SocketAddr>,
+}
+
+impl Connected<IncomingStream<'_, tokio::net::TcpListener>> for Peer {
+    fn connect_info(stream: IncomingStream<'_, tokio::net::TcpListener>) -> Self {
+        Peer {
+            remote: *stream.remote_addr(),
+            local: stream.io().local_addr().ok(),
+        }
+    }
+}
+
+/// Local network, loopback, or link-local (IPv4 and IPv6, incl. ULA fc00::/7,
+/// which also covers Tailscale's IPv6 range).
 pub fn is_local(ip: IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v4) => {
-            let o = v4.octets();
-            v4.is_loopback()
-                || v4.is_private()
-                || v4.is_link_local()
-                || (o[0] == 100 && (64..128).contains(&o[1]))
-        }
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
         IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
             Some(v4) => is_local(IpAddr::V4(v4)),
             None => {
@@ -259,23 +280,125 @@ pub fn is_local(ip: IpAddr) -> bool {
     }
 }
 
+/// 100.64.0.0/10: Tailscale, or an ISP's carrier-grade NAT.
+fn is_cgnat(ip: IpAddr) -> bool {
+    let v4 = match ip {
+        IpAddr::V4(v4) => v4,
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4,
+            None => return false,
+        },
+    };
+    let o = v4.octets();
+    o[0] == 100 && (64..128).contains(&o[1])
+}
+
+/// May a phone at `remote` be served? `iface` is the name of our interface
+/// the connection arrived on, when known. 100.64/10 only via Tailscale.
+pub fn peer_allowed(remote: IpAddr, iface: Option<&str>) -> bool {
+    is_local(remote) || (is_cgnat(remote) && iface.is_some_and(|n| n.starts_with("tailscale")))
+}
+
+/// The name of the interface holding `ip` (getifaddrs).
+fn iface_of(ip: IpAddr) -> Option<String> {
+    let ip = match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(ip),
+        v4 => v4,
+    };
+    let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
+    // SAFETY: getifaddrs fills `head` with a list we free below; every
+    // pointer is checked before it is read.
+    unsafe {
+        if libc::getifaddrs(&mut head) != 0 {
+            return None;
+        }
+        let mut found = None;
+        let mut cur = head;
+        while !cur.is_null() {
+            let ifa = &*cur;
+            cur = ifa.ifa_next;
+            if ifa.ifa_addr.is_null() || ifa.ifa_name.is_null() {
+                continue;
+            }
+            let addr = match i32::from((*ifa.ifa_addr).sa_family) {
+                libc::AF_INET => {
+                    let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
+                    IpAddr::from(u32::from_be(sin.sin_addr.s_addr).to_be_bytes())
+                }
+                libc::AF_INET6 => {
+                    let sin6 = &*(ifa.ifa_addr as *const libc::sockaddr_in6);
+                    IpAddr::from(sin6.sin6_addr.s6_addr)
+                }
+                _ => continue,
+            };
+            if addr == ip {
+                found = Some(
+                    std::ffi::CStr::from_ptr(ifa.ifa_name)
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+                break;
+            }
+        }
+        libc::freeifaddrs(head);
+        found
+    }
+}
+
+/// Equal without an early exit, so response time says nothing about how
+/// much of a guessed key was right.
+fn same_key(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+/// A browser sends `Origin` on every WebSocket; it must be the page this
+/// server handed out, not another site the phone has open. Clients that send
+/// none (not a browser) are judged by the key alone.
+fn same_origin(headers: &HeaderMap) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN) else {
+        return true;
+    };
+    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
+    let origin_host = origin.to_str().ok().and_then(|o| {
+        o.strip_prefix("http://")
+            .or_else(|| o.strip_prefix("https://"))
+    });
+    matches!((origin_host, host), (Some(o), Some(h)) if o.eq_ignore_ascii_case(h))
+}
+
 #[derive(Deserialize)]
 struct KeyQuery {
     #[serde(default)]
     k: String,
 }
 
-fn allowed(inner: &Inner, key: &str, addr: SocketAddr) -> bool {
-    let token = inner.token.read().expect("lock");
-    !token.is_empty() && *token == key && is_local(addr.ip())
+fn allowed(inner: &Inner, key: &str, peer: Peer) -> bool {
+    let key_ok = {
+        let token = inner.token.read().expect("lock");
+        !token.is_empty() && same_key(&token, key)
+    };
+    if !key_ok {
+        return false;
+    }
+    let ip = peer.remote.ip();
+    if is_local(ip) {
+        return true;
+    }
+    // Only now: the interface lookup is a syscall walk.
+    let iface = peer.local.and_then(|l| iface_of(l.ip()));
+    let ok = peer_allowed(ip, iface.as_deref());
+    if !ok {
+        tracing::warn!("remote: refused {ip} (not on the local network)");
+    }
+    ok
 }
 
 async fn page(
     State(inner): State<Arc<Inner>>,
-    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    ConnectInfo(peer): ConnectInfo<Peer>,
     Query(q): Query<KeyQuery>,
 ) -> Response {
-    if !allowed(&inner, &q.k, addr) {
+    if !allowed(&inner, &q.k, peer) {
         return (
             StatusCode::FORBIDDEN,
             "linuxmeeter: scan the QR code in linuxmeeter's Settings (Phone remote) to open the remote.",
@@ -286,6 +409,11 @@ async fn page(
         [
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
             (header::CACHE_CONTROL, "no-store"),
+            // The key is in this page's URL: never pass it on, never frame it.
+            (header::REFERRER_POLICY, "no-referrer"),
+            (header::X_FRAME_OPTIONS, "DENY"),
+            (header::CONTENT_SECURITY_POLICY, "frame-ancestors 'none'"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         PAGE,
     )
@@ -294,14 +422,21 @@ async fn page(
 
 async fn ws(
     State(inner): State<Arc<Inner>>,
-    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    ConnectInfo(peer): ConnectInfo<Peer>,
     Query(q): Query<KeyQuery>,
+    headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    if !allowed(&inner, &q.k, addr) {
+    if !same_origin(&headers) || !allowed(&inner, &q.k, peer) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    upgrade.on_upgrade(move |socket| client(socket, inner))
+    if inner.clients.load(Ordering::Relaxed) >= MAX_CLIENTS {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    upgrade
+        .max_message_size(MAX_MESSAGE)
+        .max_frame_size(MAX_MESSAGE)
+        .on_upgrade(move |socket| client(socket, inner))
 }
 
 async fn client(mut socket: WebSocket, inner: Arc<Inner>) {
@@ -370,7 +505,12 @@ fn handle(inner: &Inner, cmd: ClientCmd, last_refresh: &mut Instant) {
         }
         ClientCmd::Mute { target, mute } => send(EngineCommand::SetMute { target, mute }),
         ClientCmd::Mics { mute } => send(EngineCommand::SetMicsMute { mute }),
-        ClientCmd::Profile { name } => send(EngineCommand::LoadProfile { name }),
+        // Switch between saved profiles only; creating one stays a desktop action.
+        ClientCmd::Profile { name } => {
+            if lm_engine::persist::list_profiles().contains(&name) {
+                send(EngineCommand::LoadProfile { name });
+            }
+        }
     }
 }
 
@@ -387,7 +527,6 @@ mod tests {
             "10.0.0.5",
             "172.16.3.4",
             "169.254.1.1",
-            "100.101.102.103",
             "::1",
             "fd12::1",
             "fe80::1",
@@ -395,9 +534,76 @@ mod tests {
         ] {
             assert!(is_local(ok.parse().unwrap()), "{ok}");
         }
-        for bad in ["8.8.8.8", "100.128.0.1", "2001:db8::1", "::ffff:1.1.1.1"] {
+        for bad in [
+            "8.8.8.8",
+            "100.101.102.103",
+            "100.128.0.1",
+            "2001:db8::1",
+            "::ffff:1.1.1.1",
+        ] {
             assert!(!is_local(bad.parse().unwrap()), "{bad}");
         }
+    }
+
+    #[test]
+    fn cgnat_needs_tailscale() {
+        let ts: IpAddr = "100.101.102.103".parse().unwrap();
+        assert!(peer_allowed(ts, Some("tailscale0")));
+        // An ISP's CGNAT: same range, but on the ordinary uplink.
+        assert!(!peer_allowed(ts, Some("eth0")));
+        assert!(!peer_allowed(ts, Some("wlp3s0")));
+        assert!(!peer_allowed(ts, None));
+        assert!(!peer_allowed(
+            "::ffff:100.64.0.1".parse().unwrap(),
+            Some("eth0")
+        ));
+        assert!(!peer_allowed(
+            "100.128.0.1".parse().unwrap(),
+            Some("tailscale0")
+        ));
+        assert!(!peer_allowed(
+            "8.8.8.8".parse().unwrap(),
+            Some("tailscale0")
+        ));
+        assert!(peer_allowed("192.168.1.2".parse().unwrap(), None));
+    }
+
+    #[test]
+    fn loopback_has_an_interface() {
+        assert_eq!(
+            iface_of("127.0.0.1".parse().unwrap()).as_deref(),
+            Some("lo")
+        );
+        assert_eq!(
+            iface_of("::ffff:127.0.0.1".parse().unwrap()).as_deref(),
+            Some("lo")
+        );
+        assert_eq!(iface_of("192.0.2.77".parse().unwrap()), None);
+    }
+
+    #[test]
+    fn keys_compare_exactly() {
+        assert!(same_key("abc123", "abc123"));
+        assert!(!same_key("abc123", "abc124"));
+        assert!(!same_key("abc123", "abc12"));
+        assert!(!same_key("abc123", ""));
+    }
+
+    #[test]
+    fn websockets_from_other_sites_are_refused() {
+        let h = |origin: Option<&str>, host: &str| {
+            let mut m = HeaderMap::new();
+            m.insert(header::HOST, host.parse().unwrap());
+            if let Some(o) = origin {
+                m.insert(header::ORIGIN, o.parse().unwrap());
+            }
+            same_origin(&m)
+        };
+        assert!(h(Some("http://192.168.1.5:8723"), "192.168.1.5:8723"));
+        assert!(h(None, "192.168.1.5:8723"));
+        assert!(!h(Some("http://evil.example"), "192.168.1.5:8723"));
+        assert!(!h(Some("http://192.168.1.5:8724"), "192.168.1.5:8723"));
+        assert!(!h(Some("null"), "192.168.1.5:8723"));
     }
 
     #[test]
