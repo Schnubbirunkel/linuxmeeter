@@ -119,8 +119,8 @@ from source (below).
   played straight to the hardware, never into a virtual mic (can be turned off)
 - **Desktop notifications** — profile switches and shortcut actions show a
   notification even while the window is hidden (can be turned off)
-- **Tray menu** — mute all microphones, switch profile, show the mixer;
-  close-to-tray and optional autostart keep your devices alive from login
+- **Tray** — left click shows the mixer; the right-click menu mutes all
+  microphones, switches profile or quits; close-to-tray and optional autostart keep your devices alive from login
 - **Backup** — export / import every profile and setting as one file
 - **Command line** — `linuxmeeter ctl` controls the running mixer:
   `toggle-mute`, `volume-up|down <channel> [percent]`, `toggle-mute-mics`,
