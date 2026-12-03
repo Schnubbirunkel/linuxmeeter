@@ -1145,8 +1145,11 @@ fn main() {
             // show, quit. The pump rebuilds the menu whenever what it shows
             // changes. (Left-click events need tray-icon's `ksni` backend —
             // see Cargo.toml.)
+            // No StatusNotifierWatcher (a desktop without a tray, a CI
+            // smoke test) is not fatal: the mixer just runs without a tray,
+            // and closing the window quits instead of hiding it.
             let tray_ctl = ctl.clone();
-            tauri::tray::TrayIconBuilder::with_id("main")
+            let tray = tauri::tray::TrayIconBuilder::with_id("main")
                 .icon(app.default_window_icon().expect("window icon").clone())
                 .tooltip("linuxmeeter")
                 .menu(&tray_menu(app, &TrayModel::default())?)
@@ -1171,7 +1174,10 @@ fn main() {
                         }
                     }
                 })
-                .build(app)?;
+                .build(app);
+            if let Err(e) = tray {
+                tracing::warn!("no tray icon, running without one: {e}");
+            }
 
             // Scripts and desktop shortcut commands: `linuxmeeter ctl …`.
             if let Some(listener) = listener {
@@ -1243,6 +1249,12 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // Without a tray there is no way back to a hidden window, so
+                // closing it quits (RunEvent::Exit still cleans up).
+                if window.app_handle().tray_by_id("main").is_none() {
+                    window.app_handle().exit(0);
+                    return;
+                }
                 // Close-to-tray: keep the mixer (and its devices) alive, but
                 // stop metering — nothing can see it.
                 api.prevent_close();
