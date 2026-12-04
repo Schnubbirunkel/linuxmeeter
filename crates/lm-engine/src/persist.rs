@@ -36,6 +36,22 @@ impl Default for Config {
     }
 }
 
+/// Virtual strips' faders are global, not per profile: switching profiles keeps
+/// the level each virtual channel (the sinks programs play into) had. A strip of
+/// the incoming profile takes the running level of the virtual strip with the same
+/// id (same sink node), else of the one with the same label.
+pub fn carry_virtual_gains(p: &mut Profile, running: &[StripState]) {
+    let virt = || running.iter().filter(|r| r.kind == StripKind::Virtual);
+    for s in p.strips.iter_mut().filter(|s| s.kind == StripKind::Virtual) {
+        if let Some(r) = virt()
+            .find(|r| r.id == s.id)
+            .or_else(|| virt().find(|r| r.label == s.label))
+        {
+            s.gain_db = r.gain_db;
+        }
+    }
+}
+
 pub fn config_dir() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -190,6 +206,31 @@ mod tests {
                 eq: EqParams::default(),
             }],
         }
+    }
+
+    #[test]
+    fn carry_virtual_gains_keeps_running_levels() {
+        let mut running = vec![strip(1, StripKind::Virtual), strip(2, StripKind::Hardware)];
+        running[0].gain_db = -20.0;
+        running[0].label = "Music".into();
+        running[1].gain_db = -30.0;
+        let mut other = strip(5, StripKind::Virtual);
+        other.label = "Music".into();
+        let mut p = profile(vec![
+            strip(1, StripKind::Virtual),
+            strip(2, StripKind::Hardware),
+            other,
+            strip(9, StripKind::Virtual),
+        ]);
+        carry_virtual_gains(&mut p, &running);
+        // Same id: carried.
+        assert_eq!(p.strips[0].gain_db, -20.0);
+        // Hardware strips stay per profile.
+        assert_eq!(p.strips[1].gain_db, -6.0);
+        // No id match: matched by label.
+        assert_eq!(p.strips[2].gain_db, -20.0);
+        // Nothing running matches: the profile's own level.
+        assert_eq!(p.strips[3].gain_db, -6.0);
     }
 
     /// Solo is a live performance state. Restoring it would leave the user

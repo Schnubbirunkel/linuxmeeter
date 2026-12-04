@@ -305,6 +305,9 @@ TOML under `~/.config/linuxmeeter/`: `config.toml` (last profile) and
 `profiles/<name>.toml`, written atomically. Saves are debounced on a 5 s engine timer
 plus on shutdown. `sanitize()` clears state that must not survive a restart (solo,
 `online`).
+Virtual strips' gains are global: `switch_profile` runs `carry_virtual_gains`, so the
+incoming profile takes the running level of the virtual strip with the same id (else label).
+Import (`ImportProfiles`) does not carry them.
 
 ## Conventions and gotchas
 

@@ -534,7 +534,10 @@ impl Engine {
         }
         self.save_now();
         match crate::persist::load_profile(&name) {
-            Some(p) => self.apply_profile(name, p),
+            Some(mut p) => {
+                crate::persist::carry_virtual_gains(&mut p, &self.app.strips);
+                self.apply_profile(name, p)
+            }
             None => {
                 // Unknown name: start it as a copy of what is running.
                 self.app.profile_name = name;
