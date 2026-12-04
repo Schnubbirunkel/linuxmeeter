@@ -1,5 +1,9 @@
 Fork of [dslapelis/linuxmeeter](https://github.com/dslapelis/linuxmeeter).
 
+## New in 0.6.5
+
+- **Virtual channels keep their volume across profiles.** Switching profiles (window, tray, shortcut, phone or `ctl`) no longer resets the faders of the virtual channels: each one keeps the level it had. Hardware inputs and buses still come from the profile.
+
 ## New in 0.6.4
 
 - **Tray: left click opens the mixer**, right click opens the menu. Before, a left click could only open the menu.
