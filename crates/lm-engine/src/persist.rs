@@ -52,6 +52,18 @@ pub fn carry_virtual_gains(p: &mut Profile, running: &[StripState]) {
     }
 }
 
+/// Output devices are global too: an A bus of the incoming profile plays to
+/// the device the running bus with the same id (else label) plays to, so
+/// picking a bus's device once applies to every profile.
+pub fn carry_bus_targets(p: &mut Profile, running: &[BusState]) {
+    let hw = || running.iter().filter(|r| r.target_hw_key.is_some());
+    for b in p.buses.iter_mut().filter(|b| b.target_hw_key.is_some()) {
+        if let Some(r) = hw().find(|r| r.id == b.id).or_else(|| hw().find(|r| r.label == b.label)) {
+            b.target_hw_key = r.target_hw_key.clone();
+        }
+    }
+}
+
 pub fn config_dir() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -231,6 +243,37 @@ mod tests {
         assert_eq!(p.strips[2].gain_db, -20.0);
         // Nothing running matches: the profile's own level.
         assert_eq!(p.strips[3].gain_db, -6.0);
+    }
+
+    #[test]
+    fn carry_bus_targets_makes_outputs_global() {
+        let bus = |id: BusId, label: &str, target: Option<&str>| BusState {
+            id,
+            label: label.into(),
+            target_hw_key: target.map(String::from),
+            online: true,
+            gain_db: 0.0,
+            mute: false,
+            limiter: Default::default(),
+            eq: Default::default(),
+        };
+        let running = vec![
+            bus(BusId::A1, "Speakers", Some("alsa_output.pci.analog-stereo")),
+            bus(BusId::A3, "TV", Some("alsa_output.gpu.hdmi-stereo-extra2")),
+            bus(BusId::B1, "Mic", None),
+        ];
+        let mut p = profile(vec![]);
+        p.buses = vec![
+            bus(BusId::A1, "Speakers", Some("alsa_output.old")),
+            bus(BusId::A2, "TV", Some("alsa_output.gpu.hdmi-stereo")),
+            bus(BusId::A4, "Other", Some("alsa_output.mine")),
+            bus(BusId::B1, "Mic", None),
+        ];
+        carry_bus_targets(&mut p, &running);
+        assert_eq!(p.buses[0].target_hw_key.as_deref(), Some("alsa_output.pci.analog-stereo"), "same id");
+        assert_eq!(p.buses[1].target_hw_key.as_deref(), Some("alsa_output.gpu.hdmi-stereo-extra2"), "same label");
+        assert_eq!(p.buses[2].target_hw_key.as_deref(), Some("alsa_output.mine"), "no match: own device");
+        assert_eq!(p.buses[3].target_hw_key, None, "B buses have no device");
     }
 
     /// Solo is a live performance state. Restoring it would leave the user

@@ -87,6 +87,10 @@ struct Engine {
     /// node.name. When the device comes back they are pointed at it again —
     /// otherwise the session manager leaves them on the fallback device.
     pending_retarget: HashMap<String, Vec<u32>>,
+    /// A bus -> (its output node, the sink it is linked to). The A buses'
+    /// outputs are linked by our LinkManager, not the session manager, so they
+    /// never land on a fallback device and re-link when theirs comes back.
+    bus_outputs: HashMap<BusId, (String, String)>,
 }
 
 impl Engine {
@@ -426,6 +430,7 @@ impl Engine {
             self.remember_streams(&b.node_base());
         }
         self.links = LinkManager::default(); // dropping held proxies removes our links
+        self.bus_outputs.clear();
         self.strip_taps.clear();
         self.bus_taps.clear();
         self.pre_strip_taps.clear();
@@ -536,6 +541,7 @@ impl Engine {
         match crate::persist::load_profile(&name) {
             Some(mut p) => {
                 crate::persist::carry_virtual_gains(&mut p, &self.app.strips);
+                crate::persist::carry_bus_targets(&mut p, &self.app.buses);
                 self.apply_profile(name, p)
             }
             None => {
@@ -841,6 +847,69 @@ impl Engine {
         self.reconcile();
     }
 
+    /// Point every A bus's output at its device (see `resolve_sink`). Diffed;
+    /// runs on every reconcile, so a device that appears, disappears or comes
+    /// back under a new port name is followed.
+    fn sync_bus_outputs(&mut self) {
+        let sinks: Vec<&str> = self
+            .model
+            .nodes
+            .values()
+            .filter(|n| n.media_class == "Audio/Sink" && !n.name.starts_with("lm."))
+            .map(|n| n.name.as_str())
+            .collect();
+        let mut want: HashMap<BusId, (String, String)> = HashMap::new();
+        for b in &self.app.buses {
+            let Some(target) = &b.target_hw_key else { continue };
+            if let Some(sink) = resolve_sink(target, &sinks) {
+                want.insert(b.id, (format!("{}.out", b.node_base()), sink));
+            }
+        }
+        for (id, route) in &self.bus_outputs {
+            if want.get(id) != Some(route) {
+                self.links.set_route(&route.0, &route.1, false);
+            }
+        }
+        for (id, route) in &want {
+            if self.bus_outputs.get(id) != Some(route) {
+                tracing::info!("bus {id:?} plays to {}", route.1);
+                self.links.set_route(&route.0, &route.1, true);
+            }
+        }
+        self.bus_outputs = want;
+    }
+
+    /// Reload strip/bus modules that destroyed themselves (filter-chain does
+    /// when one of its streams is destroyed from outside), e.g. a hardware
+    /// strip whose device was unplugged. Called when a device appears.
+    fn revive_modules(&mut self) {
+        let dead_strips: Vec<StripId> = self
+            .strip_modules
+            .iter()
+            .filter(|(_, m)| !m.is_alive())
+            .map(|(id, _)| *id)
+            .collect();
+        let dead_buses: Vec<BusId> = self
+            .bus_modules
+            .iter()
+            .filter(|(_, m)| !m.is_alive())
+            .map(|(id, _)| *id)
+            .collect();
+        for id in dead_strips {
+            let ready = self.app.strips.iter().find(|s| s.id == id).is_some_and(|s| {
+                s.hw_key.as_deref().is_none_or(|k| self.model.node_by_name(k).is_some())
+            });
+            if ready {
+                tracing::info!("strip {id}: module was gone, reloading");
+                self.reload_strip(id);
+            }
+        }
+        for id in dead_buses {
+            tracing::info!("bus {id:?}: module was gone, reloading");
+            self.reload_bus(id);
+        }
+    }
+
     fn first_node(&self, class: &str) -> Option<String> {
         self.model
             .nodes
@@ -851,6 +920,7 @@ impl Engine {
     }
 
     fn reconcile(&mut self) {
+        self.sync_bus_outputs();
         let Engine {
             links, core, model, ..
         } = self;
@@ -1429,6 +1499,7 @@ fn run(
         seq: 0,
         meters_on: true,
         pending_retarget: HashMap::new(),
+        bus_outputs: HashMap::new(),
     }));
 
     // --- registry events -> model + binding + reconcile ---
@@ -1469,6 +1540,9 @@ fn run(
                             }
                         }
                         if e.built && (is_device || changed) {
+                            if is_device && !name.starts_with("lm.") {
+                                e.revive_modules();
+                            }
                             e.send_state();
                         }
                     }
@@ -1625,6 +1699,26 @@ fn run(
     Ok(())
 }
 
+/// The sink an A bus set to `target` plays to: `target` itself, else — when
+/// the card is there but the port has a new name (the TV moved from the
+/// DisplayPort `hdmi-stereo` to the HDMI `hdmi-stereo-extra2`, or the card's
+/// profile changed) — the sink of the same card whose name shares the longest
+/// prefix with it.
+fn resolve_sink(target: &str, sinks: &[&str]) -> Option<String> {
+    if sinks.contains(&target) {
+        return Some(target.to_string());
+    }
+    let rest = target.strip_prefix("alsa_output.")?;
+    let card = rest.rsplit_once('.').map(|(card, _)| card)?;
+    let prefix = format!("alsa_output.{card}.");
+    let common = |s: &str| s.bytes().zip(target.bytes()).take_while(|(a, b)| a == b).count();
+    sinks
+        .iter()
+        .filter(|s| s.starts_with(&prefix))
+        .max_by_key(|s| (common(s), std::cmp::Reverse(**s)))
+        .map(|s| s.to_string())
+}
+
 /// Metadata values look like `{"name":"alsa_output.foo"}`.
 fn parse_default_name(value: &str) -> Option<String> {
     serde_json::from_str::<serde_json::Value>(value)
@@ -1632,4 +1726,47 @@ fn parse_default_name(value: &str) -> Option<String> {
         .get("name")?
         .as_str()
         .map(String::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_sink;
+
+    const SINKS: &[&str] = &[
+        "alsa_output.pci-0000_2d_00.4.analog-stereo",
+        "alsa_output.usb-1532_Razer-00.analog-stereo",
+        "alsa_output.pci-0000_2b_00.1.hdmi-stereo-extra2",
+    ];
+
+    #[test]
+    fn present_target_is_used_as_is() {
+        assert_eq!(
+            resolve_sink("alsa_output.usb-1532_Razer-00.analog-stereo", SINKS).as_deref(),
+            Some("alsa_output.usb-1532_Razer-00.analog-stereo")
+        );
+    }
+
+    /// The TV moved from DisplayPort to HDMI on the same graphics card: the
+    /// bus follows the card's port that is there now.
+    #[test]
+    fn renamed_port_of_the_same_card_is_followed() {
+        assert_eq!(
+            resolve_sink("alsa_output.pci-0000_2b_00.1.hdmi-stereo", SINKS).as_deref(),
+            Some("alsa_output.pci-0000_2b_00.1.hdmi-stereo-extra2")
+        );
+    }
+
+    /// Another card is never picked: an unplugged headset must not turn into
+    /// the speakers.
+    #[test]
+    fn missing_card_resolves_to_nothing() {
+        assert_eq!(resolve_sink("alsa_output.usb-dead-00.analog-stereo", SINKS), None);
+        assert_eq!(resolve_sink("bluez_output.aa_bb.1", SINKS), None);
+    }
+
+    #[test]
+    fn closest_port_name_wins() {
+        let sinks = ["alsa_output.gpu.hdmi-stereo-extra1", "alsa_output.gpu.hdmi-stereo", "alsa_output.gpu.iec958-stereo"];
+        assert_eq!(resolve_sink("alsa_output.gpu.hdmi-stereo-extra2", &sinks).as_deref(), Some("alsa_output.gpu.hdmi-stereo-extra1"));
+    }
 }

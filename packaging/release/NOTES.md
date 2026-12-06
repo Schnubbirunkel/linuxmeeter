@@ -1,5 +1,11 @@
 Fork of [dslapelis/linuxmeeter](https://github.com/dslapelis/linuxmeeter).
 
+## New in 0.6.6
+
+- **No more crash when switching profiles** after an output device went missing. When a bus's device was not there (for example the TV on a different HDMI port), the session manager removed that whole bus, and the next profile switch crashed Linuxmeeter.
+- **Outputs are connected by Linuxmeeter itself.** A buses no longer depend on the session manager: they always play to their own device, reconnect when it comes back, and follow a renamed port of the same card (DisplayPort `hdmi-stereo` → HDMI `hdmi-stereo-extra2`). Without the TV bus, the clock had moved to another device and the speakers dropped out; that is gone too.
+- **Bus outputs apply to every profile.** Picking a device for a bus (Speakers, Headphones, TV…) now holds in all profiles, not just the current one.
+
 ## New in 0.6.5
 
 - **Virtual channels keep their volume across profiles.** Switching profiles (window, tray, shortcut, phone or `ctl`) no longer resets the faders of the virtual channels: each one keeps the level it had. Hardware inputs and buses still come from the profile.

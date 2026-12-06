@@ -21,11 +21,40 @@ pub enum ModuleError {
 /// An in-process PipeWire module. Destroying this unloads the module and
 /// removes every node it created from the graph.
 ///
+/// filter-chain can also destroy *itself*: when the session manager destroys
+/// one of its streams (WirePlumber does that to a `node.dont-reconnect` stream
+/// whose `target.object` is missing), the stream goes UNCONNECTED and the
+/// module schedules its own destroy. A destroy listener notices that, so
+/// dropping a module that is already gone does not free it a second time —
+/// that double free was a segfault on the next profile switch.
+///
 /// Must be dropped before the [`ContextRc`] it was loaded into; holding a
 /// clone of the context here guarantees that ordering.
 pub struct LoadedModule {
     ptr: NonNull<pipewire::sys::pw_impl_module>,
+    /// Heap-pinned listener state: PipeWire keeps pointers to both fields.
+    hook: Box<ModuleHook>,
     _context: ContextRc,
+}
+
+struct ModuleHook {
+    listener: libspa::sys::spa_hook,
+    alive: std::cell::Cell<bool>,
+}
+
+static MODULE_EVENTS: pipewire::sys::pw_impl_module_events = pipewire::sys::pw_impl_module_events {
+    version: 0, // PW_VERSION_IMPL_MODULE_EVENTS
+    destroy: Some(on_module_destroy),
+    free: None,
+    initialized: None,
+    registered: None,
+};
+
+unsafe extern "C" fn on_module_destroy(data: *mut std::os::raw::c_void) {
+    // SAFETY: data is the ModuleHook registered in `load`, which outlives the
+    // module (it is only freed after the module is destroyed, see Drop).
+    let hook = unsafe { &*(data as *const ModuleHook) };
+    hook.alive.set(false);
 }
 
 impl LoadedModule {
@@ -42,17 +71,36 @@ impl LoadedModule {
                 std::ptr::null_mut(),
             )
         };
-        match NonNull::new(ptr) {
-            Some(ptr) => Ok(Self { ptr, _context: context.clone() }),
-            None => Err(ModuleError::LoadFailed(std::io::Error::last_os_error())),
+        let ptr = NonNull::new(ptr).ok_or_else(|| ModuleError::LoadFailed(std::io::Error::last_os_error()))?;
+        let mut hook = Box::new(ModuleHook {
+            // SAFETY: spa_hook is a plain C struct; all-zero is its initial state.
+            listener: unsafe { std::mem::zeroed() },
+            alive: std::cell::Cell::new(true),
+        });
+        let data = &*hook as *const ModuleHook as *mut std::os::raw::c_void;
+        // SAFETY: the module is live; the hook is boxed (stable address) and
+        // kept until after the module is gone.
+        unsafe {
+            pipewire::sys::pw_impl_module_add_listener(ptr.as_ptr(), &mut hook.listener, &MODULE_EVENTS, data);
         }
+        Ok(Self { ptr, hook, _context: context.clone() })
+    }
+
+    /// False once the module destroyed itself (its nodes are gone too).
+    pub fn is_alive(&self) -> bool {
+        self.hook.alive.get()
     }
 }
 
 impl Drop for LoadedModule {
     fn drop(&mut self) {
-        // SAFETY: ptr came from pw_context_load_module and the context is
-        // still alive (we hold an Rc on it).
+        if !self.hook.alive.get() {
+            return; // already destroyed by PipeWire; its listener list is gone
+        }
+        // SAFETY: ptr came from pw_context_load_module, the module is still
+        // alive (no destroy event yet) and the context is alive (we hold an
+        // Rc on it). The destroy event fires into our hook, which is freed
+        // only after this call returns.
         unsafe { pipewire::sys::pw_impl_module_destroy(self.ptr.as_ptr()) };
     }
 }
@@ -171,11 +219,15 @@ pub fn hardware_strip_args(strip_name: &str, label: &str, hw_target: &str) -> St
 /// microphone (`media.class = Audio/Source`) for Discord/OBS/etc.
 pub fn bus_args(bus_name: &str, label: &str, hw_target: Option<&str>) -> String {
     let playback_props = match hw_target {
-        Some(target) => json!({
+        // The engine links the output to its device itself (LinkManager,
+        // `sync_bus_outputs`). Left to the session manager, a missing target
+        // made WirePlumber destroy this dont-reconnect stream — and with it
+        // the whole bus — or, without dont-reconnect, play to the default.
+        Some(_) => json!({
             "node.name": format!("{bus_name}.out"),
             "node.description": format!("{label} (out)"),
-            "target.object": target,
             "audio.position": [ "FL", "FR" ],
+            "node.autoconnect": false,
             "node.dont-reconnect": true,
             "node.virtual": true,
             "state.restore-props": false,
@@ -346,7 +398,8 @@ mod tests {
         let v = parse(&bus_args("lm.bus.a1", "Speakers", Some("alsa_output.hdmi")));
         assert_eq!(v["capture.props"]["node.name"], "lm.bus.a1.in");
         assert_eq!(v["playback.props"]["node.name"], "lm.bus.a1.out");
-        assert_eq!(v["playback.props"]["target.object"], "alsa_output.hdmi");
+        assert!(v["playback.props"].get("target.object").is_none(), "the engine links it, not WirePlumber");
+        assert_eq!(v["playback.props"]["node.autoconnect"], Value::Bool(false));
     }
 
     /// B buses are the virtual microphones Discord/OBS select; the node must

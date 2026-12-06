@@ -109,6 +109,12 @@ Node naming is the stable identity used everywhere (profiles, routes, links) —
 `StripState` and `BusState` in lm-protocol. Never key anything on transient PipeWire
 global ids.
 
+A filter-chain module destroys *itself* when one of its streams is destroyed from outside
+(WirePlumber does that to a `node.dont-reconnect` stream whose `target.object` is missing).
+`LoadedModule` listens for the module's `destroy` event so dropping it then is a no-op —
+destroying it a second time segfaulted on the next profile switch — and `revive_modules`
+reloads dead modules when a device appears.
+
 Changing a strip's capture device or an A-bus's target is a **module reload**
 (`reload_strip` / `reload_bus`): node names stay identical, so the LinkManager's desired
 routes and the meter tap re-link automatically as new ports appear.
@@ -219,6 +225,12 @@ B1–B3 virtual mics); `strip_taps`/`bus_taps` stay index-aligned with `app.stri
 `app.buses`, so inserts and removals touch both. The devices programs pick (a virtual
 strip's sink, a B bus's source) set `node.virtual = false` explicitly — filter-chain
 defaults to true, and then pipewire-pulse drops the HARDWARE flag and KDE hides them.
+
+A buses' outputs do not autoconnect: `sync_bus_outputs` (run on every reconcile) links
+`lm.bus.aN.out` to its device through the LinkManager. `resolve_sink` takes `target_hw_key`
+itself, else the sink of the same card with the closest name (a port renamed, e.g. DP
+`hdmi-stereo` → HDMI `hdmi-stereo-extra2`), never another card's. Bus devices are global:
+`switch_profile` runs `carry_bus_targets` (same bus id, else label).
 
 A buses also carry an output EQ (`BusState.eq`, `SetBusEqParams`, `apply_bus_eq`): their
 filter graph is `eq` → `lim` (B buses stay limiter-only, so the virtual mics never get

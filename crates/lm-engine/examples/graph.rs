@@ -155,6 +155,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
 
                 a.links.set_route(STRIP_OUT, A1_IN, true);
+                // A buses don't autoconnect; the engine links them to their device.
+                a.links.set_route("lm.bus.a1.out", &hw_sink, true);
                 a.links.set_route(STRIP_OUT, B1_IN, true);
 
                 // Meter taps: strip output + both bus outputs, linked through
