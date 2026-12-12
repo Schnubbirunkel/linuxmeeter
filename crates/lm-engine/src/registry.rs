@@ -13,6 +13,10 @@ pub struct NodeInfo {
     pub name: String,
     pub description: String,
     pub media_class: String,
+    /// ALSA PCM device number (`alsa.device` / `api.alsa.pcm.device`): the
+    /// same physical output keeps it across card profiles, while the node
+    /// name changes (`hdmi-stereo-extra2` ↔ `pro-output-8`).
+    pub pcm_device: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +94,10 @@ pub mod parse {
             serial: props.get("object.serial").and_then(|s| s.parse().ok()).unwrap_or(0),
             description: props.get("node.description").unwrap_or(&name).to_string(),
             media_class: props.get("media.class").unwrap_or("").to_string(),
+            pcm_device: props
+                .get("alsa.device")
+                .or_else(|| props.get("api.alsa.pcm.device"))
+                .and_then(|s| s.parse().ok()),
             name,
         })
     }

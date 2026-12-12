@@ -1,5 +1,10 @@
 Fork of [dslapelis/linuxmeeter](https://github.com/dslapelis/linuxmeeter).
 
+## New in 0.6.7
+
+- **Sound on Pro Audio devices.** A bus can now play to a device whose card is set to the "Pro Audio" profile (for example the TV, which needs it to detect the source correctly). Pro Audio numbers its channels `AUX0`, `AUX1`, … instead of left/right, so Linuxmeeter connected nothing and the TV stayed silent. Left now goes to `AUX0` and right to `AUX1`; a Pro Audio microphone feeds a hardware input the same way.
+- **Buses follow the card's profile switch.** When the TV's card switches between its normal HDMI profile and Pro Audio, the bus stays on the same HDMI port (`hdmi-stereo-extra2` ↔ `pro-output-8`) instead of guessing by name.
+
 ## New in 0.6.6
 
 - **No more crash when switching profiles** after an output device went missing. When a bus's device was not there (for example the TV on a different HDMI port), the session manager removed that whole bus, and the next profile switch crashed Linuxmeeter.

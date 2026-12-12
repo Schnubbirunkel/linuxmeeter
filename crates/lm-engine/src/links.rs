@@ -95,15 +95,23 @@ impl LinkManager {
 }
 
 /// Channel-strict matching: FL→FL / FR→FR. Fallbacks, in order:
-/// - no channel matched at all but both sides have ports (streams expose
-///   `UNK` channels before format negotiation): pair by sorted index —
-///   pre-negotiation port order is creation order, which is channel order;
+/// - Pro Audio devices number their channels `AUX0`, `AUX1`, … instead of
+///   naming them. A named channel links to the AUX channel at its standard
+///   (ALSA) position — FL→AUX0, FR→AUX1 — and, from a multi-port output,
+///   `AUXn` links to the named input at position n (or the n-th input while
+///   the input's channels are still unknown);
 /// - a *single* output port with no matching input channel (a true mono
-///   source: MONO/AUX0) fans out to every input port.
+///   source: MONO/AUX0) fans out to every input port;
+/// - no channel matched at all but both sides have as many ports (streams
+///   expose `UNK` channels before format negotiation): pair by sorted index —
+///   pre-negotiation port order is creation order, which is channel order.
+///
 /// Never fans out multi-port outputs — during port arrival a stereo node
-/// briefly has one port, and fanning out then cross-links FL→FR.
+/// briefly has one port, and fanning out then cross-links FL→FR. AUX pairing
+/// goes by channel number, not port order, so it is safe during arrival too.
 fn match_ports<'a>(outs: &[&'a PortInfo], ins: &[&'a PortInfo]) -> Vec<(&'a PortInfo, &'a PortInfo)> {
     let mut pairs = Vec::new();
+    let ins_unknown = ins.iter().all(|i| i.channel == "UNK");
     for o in outs {
         // "UNK" is the absence of a channel, not a channel: two unknowns must
         // not match each other, or every output links to every input (stereo
@@ -111,7 +119,30 @@ fn match_ports<'a>(outs: &[&'a PortInfo], ins: &[&'a PortInfo]) -> Vec<(&'a Port
         let matched: Vec<_> = ins.iter().filter(|i| i.channel == o.channel && o.channel != "UNK").collect();
         if !matched.is_empty() {
             pairs.extend(matched.into_iter().map(|i| (*o, *i)));
-        } else if outs.len() == 1 {
+            continue;
+        }
+        // Named output → Pro Audio input (bus → TV on the Pro Audio profile).
+        if let Some(pos) = position(&o.channel) {
+            if let Some(i) = ins.iter().find(|i| aux_index(&i.channel) == Some(pos)) {
+                pairs.push((*o, *i));
+                continue;
+            }
+        }
+        // Pro Audio output → named input (a Pro Audio capture device).
+        if outs.len() > 1 {
+            if let Some(n) = aux_index(&o.channel) {
+                let target = if ins_unknown {
+                    ins.get(n)
+                } else {
+                    ins.iter().find(|i| position(&i.channel) == Some(n))
+                };
+                if let Some(i) = target {
+                    pairs.push((*o, *i));
+                }
+                continue;
+            }
+        }
+        if outs.len() == 1 {
             pairs.extend(ins.iter().map(|i| (*o, *i)));
         }
     }
@@ -119,6 +150,18 @@ fn match_ports<'a>(outs: &[&'a PortInfo], ins: &[&'a PortInfo]) -> Vec<(&'a Port
         pairs.extend(outs.iter().zip(ins.iter()).map(|(o, i)| (*o, *i)));
     }
     pairs
+}
+
+/// `AUX3` → 3.
+fn aux_index(channel: &str) -> Option<usize> {
+    channel.strip_prefix("AUX")?.parse().ok()
+}
+
+/// A named channel's index in ALSA's default channel order, which is the
+/// order Pro Audio devices number their `AUX` channels in.
+fn position(channel: &str) -> Option<usize> {
+    const ORDER: [&str; 8] = ["FL", "FR", "RL", "RR", "FC", "LFE", "SL", "SR"];
+    ORDER.iter().position(|c| *c == channel)
 }
 
 #[cfg(test)]
@@ -222,6 +265,52 @@ mod tests {
         let outs = [out(10, "UNK")];
         let ins = [inp(20, "UNK"), inp(21, "UNK")];
         assert_eq!(pairs(&outs, &ins), vec![(10, 20), (10, 21)]);
+    }
+
+    fn aux_ins(n: u32) -> Vec<PortInfo> {
+        (0..n).map(|k| inp(20 + k, &format!("AUX{k}"))).collect()
+    }
+
+    /// REGRESSION: a bus playing to a TV whose card is on the Pro Audio
+    /// profile got no links at all — FL/FR match no AUX channel and the
+    /// counts (2 vs 8) differ — so the TV stayed silent.
+    #[test]
+    fn stereo_output_plays_to_pro_audio_aux_channels() {
+        let outs = [out(10, "FL"), out(11, "FR")];
+        assert_eq!(pairs(&outs, &aux_ins(8)), vec![(10, 20), (11, 21)]);
+    }
+
+    /// A half-arrived stereo output must not fan out over the AUX inputs.
+    #[test]
+    fn half_arrived_stereo_output_to_aux_links_by_position() {
+        assert_eq!(pairs(&[out(11, "FR")], &aux_ins(8)), vec![(11, 21)]);
+        assert_eq!(pairs(&[out(10, "FL")], &aux_ins(8)), vec![(10, 20)]);
+    }
+
+    /// AUX inputs arriving out of order still get FL on AUX0.
+    #[test]
+    fn aux_pairing_goes_by_channel_number() {
+        let outs = [out(10, "FL"), out(11, "FR")];
+        let ins = [inp(20, "AUX1"), inp(21, "AUX0")];
+        assert_eq!(pairs(&outs, &ins), vec![(10, 21), (11, 20)]);
+    }
+
+    /// A Pro Audio capture device into a stereo stream: AUX0→FL, AUX1→FR,
+    /// the remaining channels are dropped.
+    #[test]
+    fn pro_audio_capture_feeds_stereo_input() {
+        let outs: Vec<PortInfo> = (0..4).map(|k| out(10 + k, &format!("AUX{k}"))).collect();
+        let ins = [inp(20, "FR"), inp(21, "FL")];
+        assert_eq!(pairs(&outs, &ins), vec![(10, 21), (11, 20)]);
+        let unk = [inp(20, "UNK"), inp(21, "UNK")];
+        assert_eq!(pairs(&outs, &unk), vec![(10, 20), (11, 21)]);
+    }
+
+    /// A single-channel AUX0 device is mono and still fans out.
+    #[test]
+    fn single_aux_output_fans_out() {
+        let ins = [inp(20, "FL"), inp(21, "FR")];
+        assert_eq!(pairs(&[out(10, "AUX0")], &ins), vec![(10, 20), (10, 21)]);
     }
 
     #[test]

@@ -91,6 +91,9 @@ struct Engine {
     /// outputs are linked by our LinkManager, not the session manager, so they
     /// never land on a fallback device and re-link when theirs comes back.
     bus_outputs: HashMap<BusId, (String, String)>,
+    /// ALSA PCM device of every sink seen this run, so a bus target that is
+    /// gone (its card switched profile) still finds the same physical output.
+    pcm_seen: HashMap<String, u32>,
 }
 
 impl Engine {
@@ -851,17 +854,23 @@ impl Engine {
     /// runs on every reconcile, so a device that appears, disappears or comes
     /// back under a new port name is followed.
     fn sync_bus_outputs(&mut self) {
-        let sinks: Vec<&str> = self
+        let sinks: Vec<(&str, Option<u32>)> = self
             .model
             .nodes
             .values()
             .filter(|n| n.media_class == "Audio/Sink" && !n.name.starts_with("lm."))
-            .map(|n| n.name.as_str())
+            .map(|n| (n.name.as_str(), n.pcm_device.or_else(|| pcm_device_from_name(&n.name))))
             .collect();
+        for (name, pcm) in &sinks {
+            if let Some(pcm) = pcm {
+                self.pcm_seen.insert(name.to_string(), *pcm);
+            }
+        }
         let mut want: HashMap<BusId, (String, String)> = HashMap::new();
         for b in &self.app.buses {
             let Some(target) = &b.target_hw_key else { continue };
-            if let Some(sink) = resolve_sink(target, &sinks) {
+            let pcm = self.pcm_seen.get(target).copied().or_else(|| pcm_device_from_name(target));
+            if let Some(sink) = resolve_sink(target, pcm, &sinks) {
                 want.insert(b.id, (format!("{}.out", b.node_base()), sink));
             }
         }
@@ -1500,6 +1509,7 @@ fn run(
         meters_on: true,
         pending_retarget: HashMap::new(),
         bus_outputs: HashMap::new(),
+        pcm_seen: HashMap::new(),
     }));
 
     // --- registry events -> model + binding + reconcile ---
@@ -1702,21 +1712,48 @@ fn run(
 /// The sink an A bus set to `target` plays to: `target` itself, else — when
 /// the card is there but the port has a new name (the TV moved from the
 /// DisplayPort `hdmi-stereo` to the HDMI `hdmi-stereo-extra2`, or the card's
-/// profile changed) — the sink of the same card whose name shares the longest
-/// prefix with it.
-fn resolve_sink(target: &str, sinks: &[&str]) -> Option<String> {
-    if sinks.contains(&target) {
+/// profile changed, e.g. to Pro Audio) — the sink of the same card on the same
+/// ALSA PCM device (`pcm`), else the one whose name shares the longest prefix
+/// with it.
+fn resolve_sink(target: &str, pcm: Option<u32>, sinks: &[(&str, Option<u32>)]) -> Option<String> {
+    if sinks.iter().any(|(s, _)| *s == target) {
         return Some(target.to_string());
     }
-    let rest = target.strip_prefix("alsa_output.")?;
-    let card = rest.rsplit_once('.').map(|(card, _)| card)?;
-    let prefix = format!("alsa_output.{card}.");
+    let card = card_of(target)?;
+    let same_card = || sinks.iter().filter(|(s, _)| card_of(s) == Some(card));
+    if let Some(pcm) = pcm {
+        if let Some((s, _)) = same_card().filter(|(_, p)| *p == Some(pcm)).min_by_key(|(s, _)| *s) {
+            return Some(s.to_string());
+        }
+    }
     let common = |s: &str| s.bytes().zip(target.bytes()).take_while(|(a, b)| a == b).count();
-    sinks
-        .iter()
-        .filter(|s| s.starts_with(&prefix))
-        .max_by_key(|s| (common(s), std::cmp::Reverse(**s)))
-        .map(|s| s.to_string())
+    same_card()
+        .max_by_key(|(s, _)| (common(s), std::cmp::Reverse(*s)))
+        .map(|(s, _)| s.to_string())
+}
+
+/// `alsa_output.<card>.<port>` → `<card>`.
+fn card_of(sink: &str) -> Option<&str> {
+    sink.strip_prefix("alsa_output.")?.rsplit_once('.').map(|(card, _)| card)
+}
+
+/// The ALSA PCM device a sink name implies, for names whose node is not
+/// there to ask: `pro-output-8` → 8, and the HDA HDMI ports, which ALSA's
+/// `hdmi:` PCM maps to devices 3, 7, 8, 9, … (`hdmi-stereo` → 3,
+/// `hdmi-stereo-extra2` → 8).
+fn pcm_device_from_name(sink: &str) -> Option<u32> {
+    let port = sink.strip_prefix("alsa_output.")?.rsplit_once('.')?.1;
+    if let Some(n) = port.strip_prefix("pro-output-") {
+        return n.parse().ok();
+    }
+    if !port.starts_with("hdmi-") {
+        return None;
+    }
+    let extra = match port.rsplit_once("-extra") {
+        Some((_, n)) => n.parse::<u32>().ok()?,
+        None => 0,
+    };
+    Some(if extra == 0 { 3 } else { 6 + extra })
 }
 
 /// Metadata values look like `{"name":"alsa_output.foo"}`.
@@ -1730,7 +1767,13 @@ fn parse_default_name(value: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_sink;
+    use super::{pcm_device_from_name, resolve_sink};
+
+    /// The engine's call: device numbers from the names, as without props.
+    fn resolve(target: &str, sinks: &[&str]) -> Option<String> {
+        let sinks: Vec<(&str, Option<u32>)> = sinks.iter().map(|s| (*s, pcm_device_from_name(s))).collect();
+        resolve_sink(target, pcm_device_from_name(target), &sinks)
+    }
 
     const SINKS: &[&str] = &[
         "alsa_output.pci-0000_2d_00.4.analog-stereo",
@@ -1738,10 +1781,52 @@ mod tests {
         "alsa_output.pci-0000_2b_00.1.hdmi-stereo-extra2",
     ];
 
+    const PRO: &[&str] = &[
+        "alsa_output.pci-0000_2d_00.4.analog-stereo",
+        "alsa_output.pci-0000_2b_00.1.pro-output-3",
+        "alsa_output.pci-0000_2b_00.1.pro-output-7",
+        "alsa_output.pci-0000_2b_00.1.pro-output-8",
+        "alsa_output.pci-0000_2b_00.1.pro-output-9",
+    ];
+
+    /// The TV's card switched to Pro Audio: the bus keeps playing to the
+    /// same HDMI port, now named by its PCM device.
+    #[test]
+    fn pro_audio_profile_keeps_the_same_port() {
+        assert_eq!(
+            resolve("alsa_output.pci-0000_2b_00.1.hdmi-stereo-extra2", PRO).as_deref(),
+            Some("alsa_output.pci-0000_2b_00.1.pro-output-8")
+        );
+        assert_eq!(
+            resolve("alsa_output.pci-0000_2b_00.1.hdmi-stereo", PRO).as_deref(),
+            Some("alsa_output.pci-0000_2b_00.1.pro-output-3")
+        );
+        // …and back.
+        assert_eq!(
+            resolve("alsa_output.pci-0000_2b_00.1.pro-output-8", SINKS).as_deref(),
+            Some("alsa_output.pci-0000_2b_00.1.hdmi-stereo-extra2")
+        );
+    }
+
+    /// A device number from the node's own props beats the name guess.
+    #[test]
+    fn known_pcm_device_wins() {
+        let sinks = [("alsa_output.gpu.pro-output-3", Some(3)), ("alsa_output.gpu.pro-output-10", Some(10))];
+        assert_eq!(resolve_sink("alsa_output.gpu.hdmi-stereo-extra9", Some(10), &sinks).as_deref(), Some("alsa_output.gpu.pro-output-10"));
+    }
+
+    #[test]
+    fn pcm_device_names() {
+        assert_eq!(pcm_device_from_name("alsa_output.gpu.pro-output-8"), Some(8));
+        assert_eq!(pcm_device_from_name("alsa_output.gpu.hdmi-stereo"), Some(3));
+        assert_eq!(pcm_device_from_name("alsa_output.gpu.hdmi-surround-extra1"), Some(7));
+        assert_eq!(pcm_device_from_name("alsa_output.gpu.analog-stereo"), None);
+    }
+
     #[test]
     fn present_target_is_used_as_is() {
         assert_eq!(
-            resolve_sink("alsa_output.usb-1532_Razer-00.analog-stereo", SINKS).as_deref(),
+            resolve("alsa_output.usb-1532_Razer-00.analog-stereo", SINKS).as_deref(),
             Some("alsa_output.usb-1532_Razer-00.analog-stereo")
         );
     }
@@ -1751,7 +1836,7 @@ mod tests {
     #[test]
     fn renamed_port_of_the_same_card_is_followed() {
         assert_eq!(
-            resolve_sink("alsa_output.pci-0000_2b_00.1.hdmi-stereo", SINKS).as_deref(),
+            resolve("alsa_output.pci-0000_2b_00.1.hdmi-stereo", SINKS).as_deref(),
             Some("alsa_output.pci-0000_2b_00.1.hdmi-stereo-extra2")
         );
     }
@@ -1760,13 +1845,13 @@ mod tests {
     /// the speakers.
     #[test]
     fn missing_card_resolves_to_nothing() {
-        assert_eq!(resolve_sink("alsa_output.usb-dead-00.analog-stereo", SINKS), None);
-        assert_eq!(resolve_sink("bluez_output.aa_bb.1", SINKS), None);
+        assert_eq!(resolve("alsa_output.usb-dead-00.analog-stereo", SINKS), None);
+        assert_eq!(resolve("bluez_output.aa_bb.1", SINKS), None);
     }
 
     #[test]
     fn closest_port_name_wins() {
         let sinks = ["alsa_output.gpu.hdmi-stereo-extra1", "alsa_output.gpu.hdmi-stereo", "alsa_output.gpu.iec958-stereo"];
-        assert_eq!(resolve_sink("alsa_output.gpu.hdmi-stereo-extra2", &sinks).as_deref(), Some("alsa_output.gpu.hdmi-stereo-extra1"));
+        assert_eq!(resolve("alsa_output.gpu.hdmi-stereo-extra2", &sinks).as_deref(), Some("alsa_output.gpu.hdmi-stereo-extra1"));
     }
 }
