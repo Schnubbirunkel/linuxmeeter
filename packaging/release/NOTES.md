@@ -1,5 +1,9 @@
 Fork of [dslapelis/linuxmeeter](https://github.com/dslapelis/linuxmeeter).
 
+## New in 0.6.9
+
+- **Hide the channel selectors** (contributed by Ohems). Settings has a new "Channel selectors" switch. Set it to OFF and the `L:` / `R:` buttons and the Mono / Stereo / Error badges disappear from the strip and bus headers right away. It is ON by default, so nothing changes unless you turn it off, and it is included in backups.
+
 ## New in 0.6.8
 
 - **Pick the channels of a multi-channel interface** (contributed by Ohems). Hardware inputs and A buses on a device with more than two channels (for example a TASCAM US-16x08, or a Pro Audio card) show `L:` / `R:` buttons: click to choose which device channel feeds left and right, the same channel on both for mono, or `-` to leave a side unconnected. Stereo and mono devices show a "Stereo" / "Mono" badge instead.
