@@ -92,6 +92,13 @@ sole owner of all audio state. Communication is strictly:
 
 Never reach into engine internals from the Tauri side; add an `EngineCommand` variant.
 
+`run` calls `session` once per connection to PipeWire. When the core reports `EPIPE`
+(PipeWire restarted) or cannot be reached, everything tied to the connection is dropped and
+a new session starts after `RECONNECT_DELAY`. `Carry` holds what survives (the `AppState`
+including solo, default devices, `meters_on`); a new `Engine` field that must outlive a
+restart belongs there. The command channel stays attached throughout, and commands that
+arrive without a mixer are queued in `Shared` and applied after the rebuild.
+
 ### Graph construction
 
 The graph is built once, after the registry's initial enumeration completes

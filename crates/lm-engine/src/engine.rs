@@ -5,7 +5,7 @@
 //! (strips/buses), the link reconciler (routing matrix + meter taps), Props
 //! pods for volume/mute/DSP params, and the 30 Hz meter drain.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -82,6 +82,8 @@ struct Engine {
     default_sink: Option<String>,
     default_source: Option<String>,
     built: bool,
+    /// `app` was carried over from before PipeWire went away.
+    resuming: bool,
     /// The initial enumeration is over, so the graph may be built.
     enumerated: bool,
     dirty: bool,
@@ -181,10 +183,33 @@ impl Engine {
         }
     }
 
+    /// PipeWire is gone: nothing is online and no meter moves.
+    fn show_disconnected(&mut self) {
+        self.model = GraphModel::default();
+        self.sync_online();
+        self.send_state();
+        if self.meters_on {
+            self.seq = self.seq.wrapping_add(1);
+            let (strips, buses) = (self.app.strips.len(), self.app.buses.len());
+            let _ = self.evt_tx.send(EngineEvent::Meters(lm_protocol::MeterFrame {
+                seq: self.seq,
+                strips: vec![[SILENT_DB; 4]; strips],
+                buses: vec![[SILENT_DB; 4]; buses],
+                strips_pre: vec![[SILENT_DB; 4]; strips],
+                buses_pre: vec![[SILENT_DB; 4]; buses],
+            }));
+        }
+    }
+
     // ---- graph construction -------------------------------------------------
 
     fn build_graph(&mut self) {
         if self.built {
+            return;
+        }
+        // Back after PipeWire went away: the mixer as it was, not as saved.
+        if self.resuming {
+            self.finish_build();
             return;
         }
         // The last profile, else "Default" — which would otherwise be
@@ -1604,21 +1629,124 @@ fn bus(id: BusId, label: &str, target: Option<String>) -> BusState {
     }
 }
 
+/// Pause between losing (or not getting) a connection and the next attempt.
+const RECONNECT_DELAY: Duration = Duration::from_secs(1);
+
+/// What outlives a connection to PipeWire.
+struct Carry {
+    app: AppState,
+    /// `app` holds a mixer that was running, so rebuild that one.
+    resuming: bool,
+    default_sink: Option<String>,
+    default_source: Option<String>,
+    pcm_seen: HashMap<String, u32>,
+    meters_on: bool,
+}
+
+/// Shared between the command channel, which is attached for the thread's whole
+/// life, and the current connection.
+#[derive(Default)]
+struct Shared {
+    /// The engine of the current connection.
+    engine: RefCell<Option<Rc<RefCell<Engine>>>>,
+    /// Commands that arrived while there was no mixer to apply them to.
+    queued: RefCell<Vec<EngineCommand>>,
+    stop: Cell<bool>,
+}
+
+impl Shared {
+    /// Apply the waiting commands, if the mixer they are meant for is up.
+    fn dispatch(&self) {
+        let Some(engine) = self.engine.borrow().clone() else {
+            return;
+        };
+        let mut e = engine.borrow_mut();
+        if e.resuming && !e.built {
+            return;
+        }
+        for cmd in self.queued.take() {
+            e.handle(cmd);
+        }
+    }
+}
+
+/// Runs until `Shutdown`: one [`session`] per connection to PipeWire, and a new
+/// attempt whenever it is lost (PipeWire restarted) or not there yet.
 fn run(
     cmd_rx: pipewire::channel::Receiver<EngineCommand>,
     evt_tx: mpsc::Sender<EngineEvent>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     pipewire::init();
     let mainloop = MainLoopRc::new(None)?;
-    let context = ContextRc::new(&mainloop, None)?;
+    let shared = Rc::new(Shared::default());
+
+    // --- commands from the Tauri side ---
+    let _attached = {
+        let shared = shared.clone();
+        let ml = mainloop.clone();
+        cmd_rx.attach(mainloop.loop_(), move |cmd| {
+            if matches!(cmd, EngineCommand::Shutdown) {
+                if let Some(engine) = &*shared.engine.borrow() {
+                    engine.borrow_mut().save_now();
+                }
+                shared.stop.set(true);
+                ml.quit();
+                return;
+            }
+            shared.queued.borrow_mut().push(cmd);
+            shared.dispatch();
+        })
+    };
+    let retry = {
+        let ml = mainloop.clone();
+        mainloop.loop_().add_timer(move |_| ml.quit())
+    };
+
+    let mut carry = Carry {
+        app: AppState::default(),
+        resuming: false,
+        default_sink: None,
+        default_source: None,
+        pcm_seen: HashMap::new(),
+        meters_on: true,
+    };
+    let mut reported = false;
+    while !shared.stop.get() {
+        match session(&mainloop, &shared, &evt_tx, &mut carry) {
+            Ok(()) => reported = false,
+            // Once per outage, not every second.
+            Err(e) if !reported => {
+                tracing::warn!("no connection to PipeWire ({e}); retrying");
+                reported = true;
+            }
+            Err(_) => {}
+        }
+        if !shared.stop.get() {
+            retry.update_timer(Some(RECONNECT_DELAY), None).into_result()?;
+            mainloop.run();
+        }
+    }
+    tracing::info!("engine stopped");
+    Ok(())
+}
+
+/// One connection to PipeWire, from connecting until it is lost or the engine
+/// is told to stop. Everything tied to the connection is dropped on return.
+fn session(
+    mainloop: &MainLoopRc,
+    shared: &Rc<Shared>,
+    evt_tx: &mpsc::Sender<EngineEvent>,
+    carry: &mut Carry,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let context = ContextRc::new(mainloop, None)?;
     let core = context.connect_rc(None)?;
     let registry = core.get_registry_rc()?;
 
     let engine = Rc::new(RefCell::new(Engine {
         context: context.clone(),
         core: core.clone(),
-        evt_tx,
-        app: AppState::default(),
+        evt_tx: evt_tx.clone(),
+        app: carry.app.clone(),
         model: GraphModel::default(),
         links: LinkManager::default(),
         strip_modules: HashMap::new(),
@@ -1633,16 +1761,17 @@ fn run(
         wanted_controls: HashSet::new(),
         metadata: None,
         metadata_id: None,
-        default_sink: None,
-        default_source: None,
+        default_sink: carry.default_sink.clone(),
+        default_source: carry.default_source.clone(),
         built: false,
+        resuming: carry.resuming,
         enumerated: false,
         dirty: false,
         seq: 0,
-        meters_on: true,
+        meters_on: carry.meters_on,
         pending_retarget: HashMap::new(),
         bus_outputs: HashMap::new(),
-        pcm_seen: HashMap::new(),
+        pcm_seen: carry.pcm_seen.clone(),
     }));
 
     // --- registry events -> model + binding + reconcile ---
@@ -1747,6 +1876,10 @@ fn run(
                                 .register();
                             e.metadata = Some((md, Box::new(listener)));
                             e.metadata_id = Some(global.id);
+                            // WirePlumber came up after the mixer was built.
+                            if e.built && e.app.take_default_output {
+                                e.apply_default_output(true);
+                            }
                         }
                     }
                     _ => {}
@@ -1789,11 +1922,15 @@ fn run(
             .register()
     };
 
-    // --- initial enumeration done -> build graph ---
+    // --- initial enumeration done -> build graph; connection lost -> leave ---
+    let lost = Rc::new(Cell::new(false));
     let _core_listener = {
         let engine = engine.clone();
+        let shared = shared.clone();
+        let lost = lost.clone();
+        let ml = mainloop.clone();
         let core_weak = core.downgrade();
-        let first_round = std::cell::Cell::new(true);
+        let first_round = Cell::new(true);
         core.add_listener_local()
             .done(move |_id, _seq| {
                 // The first round trip lists the globals; the default devices
@@ -1810,24 +1947,20 @@ fn run(
                 let mut e = engine.borrow_mut();
                 e.enumerated = true;
                 e.build_graph();
+                drop(e);
+                shared.dispatch();
+            })
+            .error(move |id, _seq, res, message| {
+                if id == pipewire::core::PW_ID_CORE && res == -libc::EPIPE {
+                    lost.set(true);
+                    ml.quit();
+                } else {
+                    tracing::debug!("PipeWire error on object {id}: {message} ({res})");
+                }
             })
             .register()
     };
     core.sync(0)?;
-
-    // --- commands from the Tauri side ---
-    let _attached = {
-        let engine = engine.clone();
-        let ml = mainloop.clone();
-        cmd_rx.attach(mainloop.loop_(), move |cmd| {
-            if matches!(cmd, EngineCommand::Shutdown) {
-                engine.borrow_mut().save_now();
-                ml.quit();
-                return;
-            }
-            engine.borrow_mut().handle(cmd);
-        })
-    };
 
     // --- 30 Hz meter drain ---
     let timer = {
@@ -1866,12 +1999,30 @@ fn run(
         .update_timer(Some(Duration::from_secs(5)), Some(Duration::from_secs(5)))
         .into_result()?;
 
+    *shared.engine.borrow_mut() = Some(engine.clone());
     tracing::info!("engine running");
     mainloop.run();
+    shared.engine.borrow_mut().take();
+
+    let mut e = engine.borrow_mut();
     // Its listener holds the engine, and the engine holds it: without this the
     // engine is never dropped and its modules are not unloaded.
-    engine.borrow_mut().unbind_metadata();
-    tracing::info!("engine stopped");
+    e.unbind_metadata();
+    if lost.get() && !shared.stop.get() {
+        tracing::warn!("lost the connection to PipeWire; reconnecting");
+        if e.dirty {
+            e.save_now();
+        }
+        if e.built || e.resuming {
+            e.show_disconnected();
+            carry.resuming = true;
+        }
+        carry.app = std::mem::take(&mut e.app);
+        carry.default_sink = e.default_sink.take();
+        carry.default_source = e.default_source.take();
+        carry.pcm_seen = std::mem::take(&mut e.pcm_seen);
+        carry.meters_on = e.meters_on;
+    }
     Ok(())
 }
 

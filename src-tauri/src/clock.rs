@@ -471,8 +471,8 @@ fn write_entries(list: &[(String, Fix)]) -> Result<(), String> {
 }
 
 /// Restart WirePlumber + PipeWire (so the rule applies) and then linuxmeeter
-/// itself — it loses its connection when PipeWire restarts. Runs detached;
-/// the caller exits right after.
+/// itself, for a clean start on the new clock. Runs detached; the caller exits
+/// right after.
 pub fn restart_audio_and_app(pid: u32) -> Result<(), String> {
     let exe = crate::updater::exe_after_update();
     std::process::Command::new("sh")

@@ -1,5 +1,10 @@
 Fork of [dslapelis/linuxmeeter](https://github.com/dslapelis/linuxmeeter).
 
+## New in 0.6.11
+
+- **Linuxmeeter reconnects when PipeWire restarts.** Until now the mixer was dead after a PipeWire restart or crash until you restarted the app. It now shows its channels as offline, tries again every second, and comes back with the same devices, routes, levels, mutes and solo as before. Changes you make in the meantime are applied once it is back, and DEFAULT OUT is taken again. Programs that were playing may have to reconnect on their own.
+- **It can be started before PipeWire is running** and waits for it.
+
 ## New in 0.6.10
 
 A round of bug fixes.

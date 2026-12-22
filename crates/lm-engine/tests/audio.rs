@@ -954,3 +954,122 @@ fn dynamics_are_saved_and_a_mono_output_gets_both_sides() {
     assert_eq!(saved.strips[0].comp, comp);
     e.stop();
 }
+
+/// A second daemon that a test can kill, on its own socket. While it exists,
+/// everything in this process connects to it.
+struct RestartableDaemon {
+    child: Option<std::process::Child>,
+    previous_remote: Option<std::ffi::OsString>,
+}
+
+impl RestartableDaemon {
+    const NAME: &'static str = "lm-test-restart";
+
+    fn new() -> Self {
+        require_private_daemon();
+        let previous_remote = std::env::var_os("PIPEWIRE_REMOTE");
+        std::env::set_var("PIPEWIRE_REMOTE", Self::NAME);
+        Self { child: None, previous_remote }
+    }
+
+    fn start(&mut self) {
+        let socket = std::path::Path::new(&std::env::var_os("XDG_RUNTIME_DIR").unwrap()).join(Self::NAME);
+        let child = std::process::Command::new("pipewire")
+            .env("PIPEWIRE_CORE", Self::NAME)
+            .env_remove("PIPEWIRE_REMOTE")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("start pipewire");
+        self.child = Some(child);
+        for _ in 0..100 {
+            if std::os::unix::net::UnixStream::connect(&socket).is_ok() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("the second daemon did not start");
+    }
+
+    /// Killed hard, as in a crash.
+    fn kill(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Drop for RestartableDaemon {
+    fn drop(&mut self) {
+        self.kill();
+        match &self.previous_remote {
+            Some(v) => std::env::set_var("PIPEWIRE_REMOTE", v),
+            None => std::env::remove_var("PIPEWIRE_REMOTE"),
+        }
+    }
+}
+
+/// The engine survives PipeWire restarts: it is there before PipeWire is, comes
+/// back with the mixer as it was, and applies what was changed in between.
+#[test]
+#[ignore = "requires a PipeWire daemon; run with `make test-audio`"]
+fn the_mixer_comes_back_after_pipewire_restarts() {
+    use lm_protocol::{EngineCommand, Target};
+    clear_config();
+    let mut daemon = RestartableDaemon::new();
+
+    // Started without PipeWire: waits for it.
+    let handle = lm_engine::engine::spawn();
+    let mut e = RunningEngine { handle, state: Default::default() };
+    std::thread::sleep(Duration::from_millis(300));
+    daemon.start();
+    let all_online = |s: &lm_protocol::AppState| {
+        !s.strips.is_empty() && s.strips.iter().all(|x| x.online) && s.buses.iter().all(|x| x.online)
+    };
+    e.wait("the first connection", all_online);
+
+    let strip = e.state.strips[0].clone();
+    let target = Target::Strip { strip: strip.id };
+    e.send(EngineCommand::SetDefaultOutput { on: true });
+    // Solo is never written to the profile, so only the running state has it.
+    e.send(EngineCommand::SetSolo { strip: strip.id, solo: true });
+    e.wait("solo", |s| s.strips[0].solo && s.take_default_output);
+
+    for round in 0..3 {
+        daemon.kill();
+        e.wait("everything offline", |s| {
+            s.devices.is_empty() && s.strips.iter().all(|x| !x.online) && s.buses.iter().all(|x| !x.online)
+        });
+        let mute = round % 2 == 0;
+        e.send(EngineCommand::SetMute { target, mute });
+        std::thread::sleep(Duration::from_millis(1200)); // at least one failed attempt
+        daemon.start();
+        e.wait("the mixer to come back", |s| all_online(s) && s.strips[0].mute == mute);
+        assert!(e.state.strips[0].solo, "the running mixer was replaced by the saved one");
+        assert!(e.state.take_default_output);
+
+        // Not just the state: the nodes, the links and the default device.
+        let rig = Rig::new();
+        rig.settle(800);
+        let bus = &e.state.buses[0];
+        assert_eq!(rig.link_count(&strip.out_node(), &bus.in_node()), 2);
+        assert_eq!(rig.link_count(&bus.tap_node(), SINK), 2);
+        let copies = rig.node_names_starting_with(&strip.node_base()).iter().filter(|n| **n == strip.node_base()).count();
+        assert_eq!(copies, 1);
+        let out = std::process::Command::new("pw-metadata")
+            .args(["0", "default.configured.audio.sink"])
+            .output()
+            .expect("pw-metadata");
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(text.contains(&strip.node_base()), "default output not taken again: {text}");
+    }
+
+    // Quitting while PipeWire is away must work, too.
+    daemon.kill();
+    e.wait("everything offline", |s| s.devices.is_empty());
+    let started = std::time::Instant::now();
+    e.stop();
+    assert!(started.elapsed() < Duration::from_secs(1), "shutdown hung without PipeWire");
+}
