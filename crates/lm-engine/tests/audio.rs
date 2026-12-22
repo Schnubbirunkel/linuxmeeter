@@ -1011,6 +1011,61 @@ impl Drop for RestartableDaemon {
     }
 }
 
+/// `pw-metadata 0|<id> <key>` against the daemon in use.
+fn metadata(id: u32, key: &str) -> String {
+    let out = std::process::Command::new("pw-metadata")
+        .args([&id.to_string(), key])
+        .output()
+        .expect("pw-metadata");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// REGRESSION: programs come back before our devices after a PipeWire restart,
+/// so one that had been put on another strip ended up on the default device.
+#[test]
+#[ignore = "requires a PipeWire daemon; run with `make test-audio`"]
+fn programs_return_to_their_strip_after_a_restart() {
+    clear_config();
+    let mut daemon = RestartableDaemon::new();
+    daemon.start();
+    let mut e = RunningEngine::start();
+    let all_online = |s: &lm_protocol::AppState| s.strips.iter().all(|x| x.online) && s.buses.iter().all(|x| x.online);
+    e.wait("the mixer", all_online);
+    let second = e.state.strips.iter().filter(|s| s.kind == StripKind::Virtual).nth(1).unwrap().node_base();
+
+    let mut rig = Rig::new();
+    rig.tone("browser", 440.0, 0.1);
+    rig.tone("elsewhere", 440.0, 0.1);
+    rig.settle(400);
+    rig.route("browser", &second, true);
+    rig.route("elsewhere", SINK, true);
+    rig.settle(400);
+    assert_eq!(rig.link_count("browser", &second), 2);
+    // The program goes first, like one that plays through pipewire-pulse.
+    drop(rig);
+    std::thread::sleep(Duration::from_millis(300));
+
+    daemon.kill();
+    e.wait("everything offline", |s| s.devices.is_empty());
+    daemon.start();
+    let mut rig = Rig::new();
+    rig.tone("browser", 440.0, 0.1);
+    rig.tone("elsewhere", 440.0, 0.1);
+    e.wait("the mixer to come back", all_online);
+    rig.settle(800);
+
+    let (id, other, serial) = {
+        let s = rig.state.borrow();
+        let node = |n: &str| s.model.node_by_name(n).unwrap().clone();
+        (node("browser").id, node("elsewhere").id, node(&second).serial)
+    };
+    let target = metadata(id, "target.object");
+    assert!(target.contains(&format!("value:'{serial}'")), "not sent back to {second}: {target}");
+    let target = metadata(other, "target.object");
+    assert!(!target.contains("value:"), "a stream that was not ours was moved: {target}");
+    e.stop();
+}
+
 /// The engine survives PipeWire restarts: it is there before PipeWire is, comes
 /// back with the mixer as it was, and applies what was changed in between.
 #[test]
@@ -1058,11 +1113,7 @@ fn the_mixer_comes_back_after_pipewire_restarts() {
         assert_eq!(rig.link_count(&bus.tap_node(), SINK), 2);
         let copies = rig.node_names_starting_with(&strip.node_base()).iter().filter(|n| **n == strip.node_base()).count();
         assert_eq!(copies, 1);
-        let out = std::process::Command::new("pw-metadata")
-            .args(["0", "default.configured.audio.sink"])
-            .output()
-            .expect("pw-metadata");
-        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let text = metadata(0, "default.configured.audio.sink");
         assert!(text.contains(&strip.node_base()), "default output not taken again: {text}");
     }
 

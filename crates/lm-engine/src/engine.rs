@@ -27,7 +27,7 @@ use crate::filterchain::{bus_args, hardware_strip_args, virtual_strip_args, Load
 use crate::links::{LinkManager, Route};
 use crate::meter::{MeterTap, SILENT_DB};
 use crate::params;
-use crate::registry::{parse, GraphModel, PortDirection};
+use crate::registry::{parse, GraphModel, LinkInfo, NodeInfo, PortDirection};
 
 /// Most input strips a mixer can have (each is a filter-chain with three LV2 plugins).
 pub const MAX_STRIPS: usize = 16;
@@ -50,6 +50,19 @@ pub fn spawn() -> EngineHandle {
         .expect("spawn engine thread");
     EngineHandle { cmd_tx, evt_rx }
 }
+
+/// What tells a program's stream from others across a reconnect, when all ids
+/// are new: media class, application name, node name.
+type StreamKey = (String, String, String);
+
+fn stream_key(n: &NodeInfo) -> Option<StreamKey> {
+    (n.media_class.starts_with("Stream/") && !n.name.starts_with("lm."))
+        .then(|| (n.media_class.clone(), n.app.clone(), n.name.clone()))
+}
+
+/// How long after a reconnect programs are put back on their device. Some only
+/// return when playback is started again.
+const RESTORE_WINDOW: Duration = Duration::from_secs(60);
 
 struct Engine {
     context: ContextRc,
@@ -95,6 +108,18 @@ struct Engine {
     /// node.name. When the device comes back they are pointed at it again —
     /// otherwise the session manager leaves them on the fallback device.
     pending_retarget: HashMap<String, Vec<u32>>,
+    /// The device of ours each program's streams were last linked to. Kept when
+    /// the stream goes away: on a restart programs often vanish before PipeWire.
+    placements: HashMap<StreamKey, String>,
+    /// Placements from before a reconnect, still to be restored: programs come
+    /// back before our devices do and end up on the default one.
+    restore: HashMap<StreamKey, String>,
+    /// End of the time in which `restore` applies; set once the mixer is back.
+    restore_until: Option<std::time::Instant>,
+    /// Streams (global ids) `restore` was applied to.
+    restored: HashSet<u32>,
+    /// The session's current default output and input, ours included.
+    session_defaults: [Option<String>; 2],
     /// A bus -> (its output node, the sink it is linked to). The A buses'
     /// outputs are linked by our LinkManager, not the session manager, so they
     /// never land on a fallback device and re-link when theirs comes back.
@@ -177,6 +202,7 @@ impl Engine {
 
     fn unbind_metadata(&mut self) {
         self.metadata_id = None;
+        self.restored.clear(); // the targets went with it
         if let Some((md, listener)) = self.metadata.take() {
             drop(listener); // before the proxy it listens on
             drop(md);
@@ -210,6 +236,9 @@ impl Engine {
         // Back after PipeWire went away: the mixer as it was, not as saved.
         if self.resuming {
             self.finish_build();
+            if !self.restore.is_empty() {
+                self.restore_until = Some(std::time::Instant::now() + RESTORE_WINDOW);
+            }
             return;
         }
         // The last profile, else "Default" — which would otherwise be
@@ -492,6 +521,79 @@ impl Engine {
                     Some(&serial.to_string()),
                 );
             }
+        }
+    }
+
+    /// Keep `placements` up to date with a new link.
+    fn note_placement(&mut self, link: &LinkInfo) {
+        if self.restore_until.is_some_and(|until| std::time::Instant::now() >= until) {
+            self.end_restore();
+        }
+        let nodes = &self.model.nodes;
+        let (Some(out), Some(input)) = (nodes.get(&link.output_node), nodes.get(&link.input_node))
+        else {
+            return;
+        };
+        let (key, device) = match (stream_key(out), stream_key(input)) {
+            (Some(key), None) => (key, &input.name),
+            (None, Some(key)) => (key, &out.name),
+            _ => return,
+        };
+        // Until it is restored, a returning stream is only on a fallback.
+        if self.restore.get(&key).is_some_and(|wanted| wanted != device) {
+            return;
+        }
+        let ours = self.app.strips.iter().any(|s| s.node_base() == *device)
+            || self.app.buses.iter().any(|b| b.node_base() == *device);
+        if ours {
+            self.placements.insert(key, device.clone());
+        } else if !device.starts_with("lm.") {
+            self.placements.remove(&key); // moved to a real device
+        }
+    }
+
+    /// The placements to restore after a reconnect. Programs on the default
+    /// device are left out: they return there anyway, and pinning them would
+    /// keep them from following a later change of the default.
+    fn placements_to_restore(&mut self) -> HashMap<StreamKey, String> {
+        let mut wanted = std::mem::take(&mut self.placements);
+        wanted.extend(std::mem::take(&mut self.restore)); // lost again before it was done
+        wanted.retain(|_, device| !self.session_defaults.iter().flatten().any(|d| d == device));
+        wanted
+    }
+
+    fn end_restore(&mut self) {
+        self.restore.clear();
+        self.restored.clear();
+        self.restore_until = None;
+    }
+
+    /// Point returning programs at the device they were on before a reconnect.
+    /// Called whenever a stream, a device or the metadata appears.
+    fn restore_streams(&mut self) {
+        let Some(until) = self.restore_until else {
+            return;
+        };
+        if std::time::Instant::now() >= until {
+            self.end_restore();
+            return;
+        }
+        let Some((md, _)) = &self.metadata else {
+            return;
+        };
+        for n in self.model.nodes.values() {
+            if self.restored.contains(&n.id) {
+                continue;
+            }
+            let Some(device) = stream_key(n).and_then(|k| self.restore.get(&k)) else {
+                continue;
+            };
+            let Some(serial) = self.model.node_by_name(device).map(|d| d.serial) else {
+                continue;
+            };
+            tracing::info!("{} goes back to {device}", if n.app.is_empty() { &n.name } else { &n.app });
+            md.set_property(n.id, "target.object", Some("Spa:Id"), Some(&serial.to_string()));
+            self.restored.insert(n.id);
         }
     }
 
@@ -1641,6 +1743,8 @@ struct Carry {
     default_source: Option<String>,
     pcm_seen: HashMap<String, u32>,
     meters_on: bool,
+    /// See `Engine::restore`.
+    restore: HashMap<StreamKey, String>,
 }
 
 /// Shared between the command channel, which is attached for the thread's whole
@@ -1709,6 +1813,7 @@ fn run(
         default_source: None,
         pcm_seen: HashMap::new(),
         meters_on: true,
+        restore: HashMap::new(),
     };
     let mut reported = false;
     while !shared.stop.get() {
@@ -1772,6 +1877,11 @@ fn session(
         pending_retarget: HashMap::new(),
         bus_outputs: HashMap::new(),
         pcm_seen: carry.pcm_seen.clone(),
+        placements: HashMap::new(),
+        restore: carry.restore.clone(),
+        restore_until: None,
+        restored: HashSet::new(),
+        session_defaults: [None, None],
     }));
 
     // --- registry events -> model + binding + reconcile ---
@@ -1795,6 +1905,7 @@ fn session(
                             n.media_class == "Audio/Sink" || n.media_class == "Audio/Source";
                         e.model.nodes.insert(global.id, n);
                         e.retarget_streams(&name, serial);
+                        e.restore_streams();
                         if e.wanted_controls.contains(&name) {
                             if let Some(registry) = registry_weak.upgrade() {
                                 if let Ok(node) = registry.bind::<Node, _>(global) {
@@ -1842,6 +1953,7 @@ fn session(
                     ObjectType::Link => {
                         let Some(props) = global.props else { return };
                         if let Some(l) = parse::link(global.id, props) {
+                            e.note_placement(&l);
                             e.model.links.insert(global.id, l);
                         }
                     }
@@ -1860,6 +1972,17 @@ fn session(
                                 .property(move |_subject, key, _type, value| {
                                     let mut e = engine2.borrow_mut();
                                     let name = value.and_then(parse_default_name);
+                                    if name.is_some() {
+                                        match key {
+                                            Some("default.audio.sink") => {
+                                                e.session_defaults[0] = name.clone()
+                                            }
+                                            Some("default.audio.source") => {
+                                                e.session_defaults[1] = name.clone()
+                                            }
+                                            _ => {}
+                                        }
+                                    }
                                     // Ignore our own nodes: while we ARE the
                                     // default, keep remembering the hardware
                                     // device underneath (A1 target, restore).
@@ -1880,6 +2003,7 @@ fn session(
                             if e.built && e.app.take_default_output {
                                 e.apply_default_output(true);
                             }
+                            e.restore_streams();
                         }
                     }
                     _ => {}
@@ -1889,6 +2013,7 @@ fn session(
                 let mut e = engine_rm.borrow_mut();
                 let removed_name = e.model.nodes.get(&id).map(|n| n.name.clone());
                 e.model.remove_global(id);
+                e.restored.remove(&id); // ids are reused
                 if e.metadata_id == Some(id) {
                     // WirePlumber is restarting; its new metadata is bound
                     // when it appears.
@@ -2022,6 +2147,7 @@ fn session(
         carry.default_source = e.default_source.take();
         carry.pcm_seen = std::mem::take(&mut e.pcm_seen);
         carry.meters_on = e.meters_on;
+        carry.restore = e.placements_to_restore();
     }
     Ok(())
 }

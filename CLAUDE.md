@@ -98,6 +98,9 @@ a new session starts after `RECONNECT_DELAY`. `Carry` holds what survives (the `
 including solo, default devices, `meters_on`); a new `Engine` field that must outlive a
 restart belongs there. The command channel stays attached throughout, and commands that
 arrive without a mixer are queued in `Shared` and applied after the rebuild.
+Programs return before our devices do and land on the default one, so `note_placement`
+tracks which device of ours each program (`StreamKey`, no ids) was linked to and
+`restore_streams` sets `target.object` for them during `RESTORE_WINDOW` after a reconnect.
 
 ### Graph construction
 
