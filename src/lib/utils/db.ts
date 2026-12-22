@@ -35,6 +35,12 @@ export function dbToPos(db: number): number {
   return 1;
 }
 
+/** A fader at the bottom is -Infinity, which JSON turns into null and the
+ * backend then rejects: send the lowest dB instead (the engine treats it as silence). */
+export function gainToWire(db: number): number {
+  return Number.isFinite(db) ? db : FADER_MIN_DB;
+}
+
 export function fmtDb(db: number): string {
   if (db === -Infinity || db <= FADER_MIN_DB + 1) return "-∞";
   return (db > 0 ? "+" : "") + db.toFixed(1);

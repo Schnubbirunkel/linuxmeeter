@@ -5,6 +5,7 @@
  */
 import { CH_NULL, type AppState, type BusId, type ChannelPair, type StripKind, type CompParams, type EqParams, type GateParams, type LimiterParams, type MeterFrame } from "./types";
 import { mockIpc } from "./mock";
+import { gainToWire } from "./utils/db";
 
 export type Target = { strip: number } | { bus: BusId };
 
@@ -151,7 +152,7 @@ function tauriIpc(): Ipc {
 
   return {
     getState: () => invoke("get_state"),
-    setGain: (target, db) => invoke("set_gain", { target, db }),
+    setGain: (target, db) => invoke("set_gain", { target, db: gainToWire(db) }),
     setMute: (target, mute) => invoke("set_mute", { target, mute }),
     setSolo: (stripId, solo) => invoke("set_solo", { stripId, solo }),
     setRoute: (stripId, bus, on) => invoke("set_route", { stripId, bus, on }),

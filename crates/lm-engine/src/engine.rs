@@ -69,15 +69,21 @@ struct Engine {
     pre_routes: HashSet<Route>,
     /// Warning tones still playing.
     beeps: Vec<crate::beep::Beep>,
-    /// Control-node name -> bound proxy (Props target for volume/mute/DSP).
-    nodes: HashMap<String, Node>,
+    /// Control-node name -> (global id, bound proxy): the Props target for
+    /// volume/mute/DSP. The id tells a reloaded node from its predecessor
+    /// while both are in the graph.
+    nodes: HashMap<String, (u32, Node)>,
     /// Names we want to bind when they appear.
     wanted_controls: HashSet<String>,
     /// Keep metadata proxy + listener alive.
     metadata: Option<(Metadata, Box<dyn ProxyListener>)>,
+    /// Global id of `metadata`; it goes away when WirePlumber restarts.
+    metadata_id: Option<u32>,
     default_sink: Option<String>,
     default_source: Option<String>,
     built: bool,
+    /// The initial enumeration is over, so the graph may be built.
+    enumerated: bool,
     dirty: bool,
     seq: u32,
     /// Whether the 30 Hz drain emits. Off while the window is hidden.
@@ -167,14 +173,27 @@ impl Engine {
         self.app.devices = devices;
     }
 
+    fn unbind_metadata(&mut self) {
+        self.metadata_id = None;
+        if let Some((md, listener)) = self.metadata.take() {
+            drop(listener); // before the proxy it listens on
+            drop(md);
+        }
+    }
+
     // ---- graph construction -------------------------------------------------
 
     fn build_graph(&mut self) {
         if self.built {
             return;
         }
-        let profile_name = crate::persist::load_config().last_profile;
-        if let Some(p) = crate::persist::load_profile(&profile_name) {
+        // The last profile, else "Default" — which would otherwise be
+        // overwritten below by a fresh default mixer.
+        let last = crate::persist::load_config().last_profile;
+        let saved = [last.as_str(), "Default"]
+            .into_iter()
+            .find_map(|n| Some((n.to_string(), crate::persist::load_profile(n)?)));
+        if let Some((profile_name, p)) = saved {
             self.app.strips = p.strips;
             self.app.buses = p.buses;
             self.app.take_default_output = p.take_default_output;
@@ -813,10 +832,6 @@ impl Engine {
         self.save_now();
     }
 
-    /// Create/drop the pre-DSP taps and point them at the right sources:
-    /// a virtual strip's sink (its monitor ports), a hardware strip's
-    /// device, and every strip routed into a bus. Diffed, so it is cheap to
-    /// call after any change to strips, buses, devices or routes.
     /// A strip/bus is online iff the node its module should have created is
     /// in the graph. Hardware strips additionally need their capture device.
     /// Returns true if any flag changed. (A module whose DSP dependencies are
@@ -852,6 +867,10 @@ impl Engine {
         changed
     }
 
+    /// Create/drop the pre-DSP taps and point them at the right sources:
+    /// a virtual strip's sink (its monitor ports), a hardware strip's
+    /// device, and every strip routed into a bus. Diffed, so it is cheap to
+    /// call after any change to strips, buses, devices or routes.
     fn sync_pre_taps(&mut self) {
         let strip_ids: HashSet<StripId> = self.app.strips.iter().map(|s| s.id).collect();
         let bus_ids: HashSet<BusId> = self.app.buses.iter().map(|b| b.id).collect();
@@ -1033,7 +1052,7 @@ impl Engine {
     // ---- param application --------------------------------------------------
 
     fn set_props(&self, node_name: &str, bytes: &[u8]) {
-        let Some(node) = self.nodes.get(node_name) else {
+        let Some((_, node)) = self.nodes.get(node_name) else {
             return;
         };
         if let Some(pod) = libspa::pod::Pod::from_bytes(bytes) {
@@ -1231,6 +1250,7 @@ impl Engine {
                 if let Some(s) = self.app.strips.iter().find(|s| s.id == strip) {
                     self.apply_gate(s);
                 }
+                self.dirty = true;
             }
             EngineCommand::SetCompParams { strip, params } => {
                 if let Some(s) = self.app.strips.iter_mut().find(|s| s.id == strip) {
@@ -1239,6 +1259,7 @@ impl Engine {
                 if let Some(s) = self.app.strips.iter().find(|s| s.id == strip) {
                     self.apply_comp(s);
                 }
+                self.dirty = true;
             }
             EngineCommand::SetEqParams { strip, params } => {
                 tracing::debug!(
@@ -1263,6 +1284,7 @@ impl Engine {
                 if let Some(b) = self.app.buses.iter().find(|b| b.id == bus) {
                     self.apply_limiter(b);
                 }
+                self.dirty = true;
             }
             EngineCommand::SetBusEqParams { bus, params } => {
                 let mut params = params;
@@ -1610,9 +1632,11 @@ fn run(
         nodes: HashMap::new(),
         wanted_controls: HashSet::new(),
         metadata: None,
+        metadata_id: None,
         default_sink: None,
         default_source: None,
         built: false,
+        enumerated: false,
         dirty: false,
         seq: 0,
         meters_on: true,
@@ -1642,16 +1666,22 @@ fn run(
                             n.media_class == "Audio/Sink" || n.media_class == "Audio/Source";
                         e.model.nodes.insert(global.id, n);
                         e.retarget_streams(&name, serial);
-                        if e.wanted_controls.contains(&name) && !e.nodes.contains_key(&name) {
+                        if e.wanted_controls.contains(&name) {
                             if let Some(registry) = registry_weak.upgrade() {
                                 if let Ok(node) = registry.bind::<Node, _>(global) {
-                                    e.nodes.insert(name.clone(), node);
+                                    e.nodes.insert(name.clone(), (global.id, node));
                                     e.apply_all_for(&name);
                                 }
                             }
                         }
+                        // First start without any output device: the mixer is
+                        // built as soon as one shows up.
+                        if is_device && e.enumerated && !e.built {
+                            e.build_graph();
+                            return;
+                        }
                         // A (re)appeared node can bring strips/buses back online.
-                        let mut changed = e.sync_online();
+                        let changed = e.sync_online();
                         if e.built && (is_device || changed) {
                             if is_device && !name.starts_with("lm.") {
                                 e.revive_modules();
@@ -1716,6 +1746,7 @@ fn run(
                                 })
                                 .register();
                             e.metadata = Some((md, Box::new(listener)));
+                            e.metadata_id = Some(global.id);
                         }
                     }
                     _ => {}
@@ -1725,6 +1756,11 @@ fn run(
                 let mut e = engine_rm.borrow_mut();
                 let removed_name = e.model.nodes.get(&id).map(|n| n.name.clone());
                 e.model.remove_global(id);
+                if e.metadata_id == Some(id) {
+                    // WirePlumber is restarting; its new metadata is bound
+                    // when it appears.
+                    e.unbind_metadata();
+                }
                 {
                     let Engine { links, model, .. } = &mut *e;
                     links.prune_dead(model);
@@ -1736,8 +1772,11 @@ fn run(
                 }
                 if let Some(name) = removed_name {
                     // Drop stale proxies so the node re-binds if it reappears
-                    // (device replug, strip/bus module reload).
-                    e.nodes.remove(&name);
+                    // (device replug, strip/bus module reload) — but keep the
+                    // proxy of a replacement that is already here.
+                    if e.nodes.get(&name).is_some_and(|(bound, _)| *bound == id) {
+                        e.nodes.remove(&name);
+                    }
                     let changed = e.sync_online();
                     if e.built {
                         if changed && !name.starts_with("lm.") {
@@ -1753,9 +1792,24 @@ fn run(
     // --- initial enumeration done -> build graph ---
     let _core_listener = {
         let engine = engine.clone();
+        let core_weak = core.downgrade();
+        let first_round = std::cell::Cell::new(true);
         core.add_listener_local()
             .done(move |_id, _seq| {
-                engine.borrow_mut().build_graph();
+                // The first round trip lists the globals; the default devices
+                // arrive only after the metadata found there was bound, so
+                // building needs a second one. Without it a first start picked
+                // an arbitrary output instead of the default one.
+                if first_round.replace(false) {
+                    if let Some(core) = core_weak.upgrade() {
+                        if core.sync(0).is_ok() {
+                            return;
+                        }
+                    }
+                }
+                let mut e = engine.borrow_mut();
+                e.enumerated = true;
+                e.build_graph();
             })
             .register()
     };
@@ -1814,6 +1868,9 @@ fn run(
 
     tracing::info!("engine running");
     mainloop.run();
+    // Its listener holds the engine, and the engine holds it: without this the
+    // engine is never dropped and its modules are not unloaded.
+    engine.borrow_mut().unbind_metadata();
     tracing::info!("engine stopped");
     Ok(())
 }

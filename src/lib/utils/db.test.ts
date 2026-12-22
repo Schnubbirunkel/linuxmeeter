@@ -5,6 +5,7 @@ import {
   dbToLinear,
   dbToPos,
   fmtDb,
+  gainToWire,
   linearToDb,
   posToDb,
   powerSum,
@@ -114,5 +115,14 @@ describe("power sum", () => {
 
   it("does not change a single signal", () => {
     expect(powerSum([-12])).toBeCloseTo(-12, 6);
+  });
+});
+
+describe("gainToWire", () => {
+  /// REGRESSION: a fader pulled all the way down sent -Infinity, which JSON
+  /// turns into null; the backend rejected it and the channel stayed audible.
+  it("sends a number JSON can carry for a fader at the bottom", () => {
+    expect(JSON.parse(JSON.stringify(gainToWire(posToDb(0))))).toBe(FADER_MIN_DB);
+    expect(gainToWire(-6.5)).toBe(-6.5);
   });
 });

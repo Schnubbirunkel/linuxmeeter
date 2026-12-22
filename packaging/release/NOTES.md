@@ -1,5 +1,18 @@
 Fork of [dslapelis/linuxmeeter](https://github.com/dslapelis/linuxmeeter).
 
+## New in 0.6.10
+
+A round of bug fixes.
+
+- **A fader pulled all the way down is silent.** The bottom position (-∞) never reached the mixer, so the channel stayed at the last level before it, or did not change at all when you clicked straight to the bottom.
+- **Phone remote: "NEW CODE" works.** It failed with "port is already in use", or phones with the old code could stay connected. Switching the remote off and on again quickly had the same problem. A phone on a slow connection no longer gets stuck on an old mixer state.
+- **Sound on mono outputs.** A bus playing to a mono device (a Bluetooth headset in call mode), or set to the same channel for left and right, was silent. It now gets both sides.
+- **Gate, compressor and limiter changes are saved right away** (within 5 s) instead of only on exit or with the next other change.
+- **Profiles are safer.** An unreadable profile is kept as `<name>.toml.damaged` instead of being overwritten, and it no longer costs you the "Default" profile. "Save as new profile" refuses a name that already exists.
+- **First start uses your default output and microphone**, not an arbitrary device, and the mixer also comes up when the sound card appears later.
+- **Restoring a backup** no longer loses Plasma's own volume-key bindings, and applies the phone remote's settings at once.
+- Smaller fixes: `ctl export` / `import` paths are relative to where you run the command; autostart switched on right after a package update points to the right program; DEFAULT OUT keeps working after WirePlumber restarts; the clock helper survives a PipeWire hiccup; a shortcut that is refused keeps its old keys; the window no longer freezes while the mixer starts.
+
 ## New in 0.6.9
 
 - **Hide the channel selectors** (contributed by Ohems). Settings has a new "Channel selectors" switch. Set it to OFF and the `L:` / `R:` buttons and the Mono / Stereo / Error badges disappear from the strip and bus headers right away. It is ON by default, so nothing changes unless you turn it off, and it is included in backups.

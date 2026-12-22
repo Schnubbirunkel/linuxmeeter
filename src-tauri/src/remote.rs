@@ -80,13 +80,20 @@ struct Inner {
     tx: broadcast::Sender<Arc<str>>,
     clients: AtomicUsize,
     on_clients: Box<dyn Fn(usize) + Send + Sync>,
-    shutdown: watch::Sender<bool>,
+    /// Counts up to drop every connected phone (remote off, new key).
+    kick: watch::Sender<u64>,
+}
+
+/// A running server; its own stop signal, so stopping one and starting the
+/// next cannot be mixed up.
+struct Server {
+    port: u16,
+    stop: watch::Sender<bool>,
 }
 
 pub struct Remote {
     inner: Arc<Inner>,
-    /// Port of the running server, if any.
-    running: Mutex<Option<u16>>,
+    running: Mutex<Option<Server>>,
     meter_tick: AtomicUsize,
 }
 
@@ -109,7 +116,7 @@ impl Remote {
         on_clients: impl Fn(usize) + Send + Sync + 'static,
     ) -> Arc<Self> {
         let (tx, _) = broadcast::channel(64);
-        let (shutdown, _) = watch::channel(false);
+        let (kick, _) = watch::channel(0);
         Arc::new(Self {
             inner: Arc::new(Inner {
                 cmd_tx,
@@ -118,7 +125,7 @@ impl Remote {
                 tx,
                 clients: AtomicUsize::new(0),
                 on_clients: Box::new(on_clients),
-                shutdown,
+                kick,
             }),
             running: Mutex::new(None),
             meter_tick: AtomicUsize::new(0),
@@ -134,19 +141,27 @@ impl Remote {
     }
 
     /// Start serving on `port` with `token`. Errors (port taken) come back
-    /// right away.
+    /// right away. A server already on that port keeps running and takes the
+    /// new key; phones that used the old one are dropped.
     pub fn start(&self, port: u16, token: &str) -> Result<(), String> {
+        let changed = {
+            let mut t = self.inner.token.write().expect("lock");
+            std::mem::replace(&mut *t, token.to_string()) != token
+        };
+        if self.running.lock().expect("lock").as_ref().is_some_and(|s| s.port == port) {
+            if changed {
+                self.kick();
+            }
+            return Ok(());
+        }
         self.stop();
-        *self.inner.token.write().expect("lock") = token.to_string();
-        let listener =
-            std::net::TcpListener::bind(("0.0.0.0", port)).map_err(|e| match e.kind() {
-                std::io::ErrorKind::AddrInUse => format!("port {port} is already in use"),
-                _ => format!("cannot listen on port {port}: {e}"),
-            })?;
+        let listener = bind(port).map_err(|e| match e.kind() {
+            std::io::ErrorKind::AddrInUse => format!("port {port} is already in use"),
+            _ => format!("cannot listen on port {port}: {e}"),
+        })?;
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-        self.inner.shutdown.send_replace(false);
         let inner = self.inner.clone();
-        let mut stop = self.inner.shutdown.subscribe();
+        let (stop_tx, mut stop) = watch::channel(false);
         tauri::async_runtime::spawn(async move {
             let listener = match tokio::net::TcpListener::from_std(listener) {
                 Ok(l) => l,
@@ -165,17 +180,23 @@ impl Remote {
                 tracing::error!("remote server stopped: {e}");
             }
         });
-        *self.running.lock().expect("lock") = Some(port);
+        *self.running.lock().expect("lock") = Some(Server { port, stop: stop_tx });
         tracing::info!("phone remote listening on port {port}");
         Ok(())
     }
 
     /// Stop the server and drop every phone.
     pub fn stop(&self) {
-        if self.running.lock().expect("lock").take().is_some() {
-            self.inner.shutdown.send_replace(true);
+        if let Some(server) = self.running.lock().expect("lock").take() {
+            server.stop.send_replace(true);
+            self.kick();
             tracing::info!("phone remote stopped");
         }
+    }
+
+    /// Drop every connected phone.
+    fn kick(&self) {
+        self.inner.kick.send_modify(|n| *n += 1);
     }
 
     pub fn publish_state(&self, state: &AppState) {
@@ -225,6 +246,21 @@ impl Remote {
             qr_svg,
             clients: self.clients(),
             error,
+        }
+    }
+}
+
+/// Listen on `port`. Switched off and on again quickly, the previous server
+/// may still be letting go of it, so "in use" is retried for a moment.
+fn bind(port: u16) -> std::io::Result<std::net::TcpListener> {
+    let mut tries = 0;
+    loop {
+        match std::net::TcpListener::bind(("0.0.0.0", port)) {
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && tries < 20 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            r => return r,
         }
     }
 }
@@ -427,6 +463,8 @@ async fn ws(
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
+    // Before the key check: a key replaced from here on drops this phone too.
+    let kicked = inner.kick.subscribe();
     if !same_origin(&headers) || !allowed(&inner, &q.k, peer) {
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -436,22 +474,18 @@ async fn ws(
     upgrade
         .max_message_size(MAX_MESSAGE)
         .max_frame_size(MAX_MESSAGE)
-        .on_upgrade(move |socket| client(socket, inner))
+        .on_upgrade(move |socket| client(socket, inner, kicked))
 }
 
-async fn client(mut socket: WebSocket, inner: Arc<Inner>) {
+async fn client(mut socket: WebSocket, inner: Arc<Inner>, mut kicked: watch::Receiver<u64>) {
     let n = inner.clients.fetch_add(1, Ordering::Relaxed) + 1;
     (inner.on_clients)(n);
     let mut rx = inner.tx.subscribe();
-    let mut stop = inner.shutdown.subscribe();
     let mut last_refresh = Instant::now() - Duration::from_secs(1);
 
     // Start with the full state.
-    let first = inner.state.read().expect("lock").clone();
-    if let Some(s) = first {
-        if let Ok(text) = serde_json::to_string(&ServerMsg::State { state: &s }) {
-            let _ = socket.send(Message::Text(text.into())).await;
-        }
+    if let Some(text) = state_message(&inner) {
+        let _ = socket.send(Message::Text(text.into())).await;
     }
 
     loop {
@@ -468,20 +502,29 @@ async fn client(mut socket: WebSocket, inner: Arc<Inner>) {
                         break;
                     }
                 }
-                // Slow phone: skip what it missed, the next state/meters catch up.
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                // Slow phone: skip what it missed. A state may have been among
+                // it and the next one can be hours away, so send the current.
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    if let Some(text) = state_message(&inner) {
+                        if socket.send(Message::Text(text.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                }
                 Err(broadcast::error::RecvError::Closed) => break,
             },
-            changed = stop.changed() => {
-                if changed.is_err() || *stop.borrow() {
-                    break;
-                }
-            }
+            _ = kicked.changed() => break,
         }
     }
     let _ = socket.send(Message::Close(None)).await;
     let n = inner.clients.fetch_sub(1, Ordering::Relaxed) - 1;
     (inner.on_clients)(n);
+}
+
+/// The current mixer state as a message for a phone.
+fn state_message(inner: &Inner) -> Option<String> {
+    let state = inner.state.read().expect("lock").clone()?;
+    serde_json::to_string(&ServerMsg::State { state: &state }).ok()
 }
 
 fn handle(inner: &Inner, cmd: ClientCmd, last_refresh: &mut Instant) {
@@ -632,6 +675,64 @@ mod tests {
         assert!(matches!(c, ClientCmd::Mics { mute: false }));
         let c: ClientCmd = serde_json::from_str(r#"{"cmd":"profile","name":"Gaming"}"#).unwrap();
         assert!(matches!(c, ClientCmd::Profile { .. }));
+    }
+
+    /// Opens the phone's WebSocket; the reply's status line, plus the socket.
+    fn open_ws(port: u16, key: &str) -> (String, std::net::TcpStream) {
+        use std::io::{Read, Write};
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(
+            s,
+            "GET /ws?k={key} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
+             Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+        )
+        .unwrap();
+        let mut head = Vec::new();
+        let mut b = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") && s.read(&mut b).unwrap_or(0) == 1 {
+            head.push(b[0]);
+        }
+        let head = String::from_utf8_lossy(&head);
+        (head.lines().next().unwrap_or_default().to_string(), s)
+    }
+
+    /// True once the server ends the connection.
+    fn is_dropped(mut s: std::net::TcpStream) -> bool {
+        use std::io::Read;
+        let mut buf = [0u8; 256];
+        loop {
+            match s.read(&mut buf) {
+                Ok(0) => return true,
+                Ok(_) => continue,
+                Err(e) => return e.kind() == std::io::ErrorKind::ConnectionReset,
+            }
+        }
+    }
+
+    /// REGRESSION: "new code" restarted the server on the same port, which
+    /// failed while the old one still held it — or left phones with the old
+    /// key connected. Switching off and on again had the same race.
+    #[test]
+    fn a_new_key_drops_phones_and_keeps_serving() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let (cmd_tx, _cmd_rx) = pipewire::channel::channel();
+        let r = Remote::new(cmd_tx, Arc::new(RwLock::new(None)), |_| {});
+        r.start(port, "old").unwrap();
+        let (status, phone) = open_ws(port, "old");
+        assert!(status.contains("101"), "{status}");
+
+        r.start(port, "new").unwrap();
+        assert!(is_dropped(phone), "the old key's phone must be disconnected");
+        assert!(open_ws(port, "old").0.contains("403"));
+        let (status, phone) = open_ws(port, "new");
+        assert!(status.contains("101"), "{status}");
+
+        r.stop();
+        r.start(port, "new").unwrap();
+        assert!(is_dropped(phone), "switching off must disconnect phones");
+        assert!(open_ws(port, "new").0.contains("101"));
+        r.stop();
     }
 
     #[test]

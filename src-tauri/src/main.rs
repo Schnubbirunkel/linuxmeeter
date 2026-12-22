@@ -175,7 +175,20 @@ fn export_to(data: &AppData, path: &std::path::Path) -> Result<(), String> {
 fn import_text(app: &tauri::AppHandle, data: &AppData, text: &str) -> Result<Vec<String>, String> {
     let b = backup::parse(text)?;
     let old = settings::get().shortcuts;
-    settings::update(|s| *s = b.app.clone())?;
+    settings::update(|s| {
+        // Plasma's volume-key bindings we are holding right now: what the
+        // backup has is from another time, and these must be given back.
+        let held = std::mem::take(&mut s.kmix_volume_keys);
+        *s = b.app.clone();
+        s.kmix_volume_keys = held;
+    })?;
+    let restored = settings::get();
+    if !restored.remote_enabled || !restored.remote_key.is_empty() {
+        let info = remote_apply(&data.remote, &restored);
+        if let Some(e) = info.error {
+            tracing::warn!("phone remote: {e}");
+        }
+    }
     data.notifier
         .enabled
         .store(b.app.notifications, std::sync::atomic::Ordering::Relaxed);
@@ -283,7 +296,9 @@ fn send(data: &tauri::State<AppData>, cmd: EngineCommand) -> Result<(), String> 
         .map_err(|_| "engine unavailable".to_string())
 }
 
-#[tauri::command]
+/// Off the main thread (`async`): it may wait, and the window has to stay
+/// responsive meanwhile.
+#[tauri::command(async)]
 fn get_state(data: tauri::State<AppData>) -> Result<AppState, String> {
     // The engine builds its graph asynchronously at startup; wait briefly.
     for _ in 0..50 {
@@ -558,9 +573,7 @@ fn set_notifications(data: tauri::State<AppData>, on: bool) -> Result<(), String
 /// Absolute path of this binary, for shortcut commands.
 #[tauri::command]
 fn get_exe_path() -> String {
-    std::env::current_exe()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| "linuxmeeter".into())
+    updater::exe_after_update().display().to_string()
 }
 
 #[tauri::command]
@@ -917,7 +930,8 @@ fn get_autostart() -> bool {
 fn set_autostart(on: bool) -> Result<(), String> {
     let path = autostart_path();
     if on {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        // Not current_exe(): after a package update that is "… (deleted)".
+        let exe = updater::exe_after_update();
         let entry = format!(
             "[Desktop Entry]\nType=Application\nName=linuxmeeter\nComment=Virtual audio mixer\nExec={} --minimized\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
             exe.display()
@@ -945,7 +959,7 @@ fn main() {
             println!("{}", control::HELP);
             return;
         }
-        match control::send(rest) {
+        match control::send(&control::absolute_paths(rest)) {
             Ok(reply) => {
                 let reply = reply.replace("\\n", "\n");
                 if let Some(err) = reply.strip_prefix("error: ") {

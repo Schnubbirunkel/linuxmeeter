@@ -99,6 +99,8 @@
 
   let sinks = $derived(mixer.devices.filter((d) => d.mediaClass === "Audio/Sink" && !d.nodeName.startsWith("lm.")));
 
+  /** Counts restores, to reload the phone remote section. */
+  let restores = $state(0);
   let backupMsg = $state<{ text: string; error?: boolean } | null>(null);
   async function exportAll() {
     try {
@@ -115,6 +117,8 @@
         backupMsg = { text: `Restored ${names.length} profile${names.length === 1 ? "" : "s"}: ${names.join(", ")}` };
         await loadShortcuts();
         notifications = await ipc.getNotifications();
+        micTone = await ipc.getMicTone();
+        restores++;
         ui.channelSelectors = await ipc.getChannelSelectors();
       }
     } catch (e) {
@@ -209,7 +213,9 @@
 
     <div class="sep"></div>
 
-    <RemoteSection />
+    {#key restores}
+      <RemoteSection />
+    {/key}
 
     <div class="sep"></div>
 

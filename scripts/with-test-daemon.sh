@@ -58,6 +58,15 @@ context.objects = [
         }
       }
     }
+    # The session manager's "default" metadata, naming the default output.
+    { factory = metadata
+      args = {
+        metadata.name = default
+        metadata.values = [
+          { key = default.audio.sink value = "{\"name\":\"alsa_output.lm-test-sink\"}" }
+        ]
+      }
+    }
 ]
 EOF
 

@@ -353,7 +353,17 @@ impl Shortcuts {
                 });
             }
         }
-        let stored = self.bind(action, keys)?;
+        let stored = match self.bind(action, keys) {
+            Ok(stored) => stored,
+            Err(e) => {
+                // Refused (another program has the keys): the attempt cleared
+                // the action's old keys, so put them back.
+                if let Some(old) = crate::settings::get().shortcuts.get(action) {
+                    let _ = self.bind(action, Some(old));
+                }
+                return Err(e);
+            }
+        };
         crate::settings::update(|s| match &stored {
             Some(k) => {
                 s.shortcuts.insert(action.into(), k.clone());

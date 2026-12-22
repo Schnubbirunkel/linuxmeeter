@@ -21,9 +21,11 @@
     draft = "";
     naming = true;
   }
+  /** Saving under an existing name would overwrite that profile. */
+  let taken = $derived(mixer.profiles.includes(draft.trim()));
   function saveAs() {
     const v = draft.trim();
-    if (!v) return;
+    if (!v || taken) return;
     close();
     mixer.saveProfileAs(v);
   }
@@ -71,6 +73,7 @@
       <div class="sep"></div>
       {#if naming}
         <input class="name" placeholder="New profile name" maxlength="48" bind:value={draft} {onkeydown} use:focus data-no-drag />
+        {#if taken}<div class="taken" role="alert">This profile already exists</div>{/if}
       {:else}
         <button class="item add" role="menuitem" onclick={startNaming}>Save as new profile…</button>
       {/if}
@@ -154,6 +157,11 @@
   .del:hover {
     background: var(--mute);
     color: #fff;
+  }
+  .taken {
+    padding: 3px 7px;
+    font-size: 11px;
+    color: var(--mute);
   }
   .sep {
     height: 1px;

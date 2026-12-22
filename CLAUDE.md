@@ -127,9 +127,9 @@ computes the full wanted set and diffs — it does not apply incremental deltas,
 port arrival is racy. Links are created with `object.linger=false`, so dropping the proxy
 tears the link down.
 
-`match_ports` is channel-strict (FL→FL) with two deliberate fallbacks: index pairing when
-both sides report `UNK` (streams before format negotiation), and mono fan-out only for a
-*single*-port output. Do not loosen the fan-out rule — a stereo node briefly has one port
+`match_ports` is channel-strict (FL→FL) with three deliberate fallbacks: index pairing when
+both sides report `UNK` (streams before format negotiation), mono fan-out only for a
+*single*-port output, and every output into an input whose only port is `MONO`. Do not loosen the fan-out rule — a stereo node briefly has one port
 during arrival, and fanning out then cross-links FL→FR.
 
 ### Parameters (`params.rs`)
@@ -320,6 +320,8 @@ plus on shutdown. `sanitize()` clears state that must not survive a restart (sol
 Virtual strips' gains are global: `switch_profile` runs `carry_virtual_gains`, so the
 incoming profile takes the running level of the virtual strip with the same id (else label).
 Import (`ImportProfiles`) does not carry them.
+An unreadable profile is renamed to `<name>.toml.damaged` on load, because the caller goes on
+to save a new one under that name.
 
 ## Conventions and gotchas
 

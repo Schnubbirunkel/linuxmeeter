@@ -165,10 +165,15 @@ impl Clock {
                 let started = std::time::Instant::now();
                 loop {
                     std::thread::sleep(INTERVAL);
-                    let Some(text) = run_pw_top() else {
-                        *watcher.available.lock().expect("lock") = false;
-                        tracing::info!("pw-top not available; clock helper off");
-                        return;
+                    let text = match run_pw_top() {
+                        Ok(Some(text)) => text,
+                        // Failed this once, e.g. while PipeWire restarts.
+                        Ok(None) => continue,
+                        Err(e) => {
+                            *watcher.available.lock().expect("lock") = false;
+                            tracing::info!("pw-top not available ({e}); clock helper off");
+                            return;
+                        }
                     };
                     let stats = parse_pw_top(&text);
                     let Some(app) = state.read().expect("state lock").clone() else {
@@ -247,14 +252,15 @@ fn driver_priority(node_name: &str) -> Option<i64> {
         .and_then(|v| v.as_i64())
 }
 
-fn run_pw_top() -> Option<String> {
+/// One sample; `Ok(None)` when pw-top ran but failed, `Err` when it is not there.
+fn run_pw_top() -> std::io::Result<Option<String>> {
     let out = std::process::Command::new("pw-top")
         .args(["-b", "-n", "2"])
-        .output()
-        .ok()?;
-    out.status
+        .output()?;
+    Ok(out
+        .status
         .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned()))
 }
 
 /// Devices linuxmeeter uses (strip inputs, bus outputs) that follow another

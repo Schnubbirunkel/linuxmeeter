@@ -131,6 +131,9 @@ impl LinkManager {
 /// - no channel matched at all but both sides have as many ports (streams
 ///   expose `UNK` channels before format negotiation): pair by sorted index —
 ///   pre-negotiation port order is creation order, which is channel order.
+/// - a true mono input (its only port is `MONO`: a Bluetooth headset in call
+///   mode, or a bus set to one device channel on both sides) takes every
+///   output, so neither side goes missing.
 ///
 /// Never fans out multi-port outputs — during port arrival a stereo node
 /// briefly has one port, and fanning out then cross-links FL→FR. AUX pairing
@@ -171,6 +174,10 @@ fn match_ports<'a>(
             ins.iter().filter(|(c, _)| *c == *oc && *oc != "UNK").collect();
         if !matched.is_empty() {
             pairs.extend(matched.into_iter().map(|(_, i)| (*o, *i)));
+            continue;
+        }
+        if let [("MONO", i)] = ins.as_slice() {
+            pairs.push((*o, *i));
             continue;
         }
         // Named output → Pro Audio input (bus → TV on the Pro Audio profile).
@@ -217,7 +224,7 @@ fn sel(v: u32) -> Option<usize> {
 /// our own stereo nodes (FL/FR/UNK, at most two ports) is left alone. With
 /// `a == b == Some(k)` the one selected channel becomes MONO, which fans out
 /// to both stereo inputs.
-fn relabel_device_side(side: &mut Vec<(&str, &PortInfo)>, a: Option<usize>, b: Option<usize>) {
+fn relabel_device_side(side: &mut [(&str, &PortInfo)], a: Option<usize>, b: Option<usize>) {
     let is_device = side.iter().any(|(c, _)| aux_index(c).is_some())
         || (side.len() > 2 && side.iter().all(|(c, _)| position(c).is_some()));
     if !is_device {
@@ -478,6 +485,22 @@ mod tests {
         let outs: Vec<PortInfo> = (0..4).map(|k| out(10 + k, &format!("AUX{k}"))).collect();
         let ins = [inp(20, "FL"), inp(21, "FR")];
         assert_eq!(pairs_with(&outs, &ins, Some((2, 2))), vec![(12, 20), (12, 21)]);
+    }
+
+    /// REGRESSION: a bus set to the same device channel on both sides got no
+    /// links at all (two outputs, one input, no matching name) — silence.
+    #[test]
+    fn mono_pair_takes_both_bus_sides() {
+        let outs = [out(10, "FL"), out(11, "FR")];
+        assert_eq!(pairs_with(&outs, &aux_ins(8), Some((2, 2))), vec![(10, 22), (11, 22)]);
+    }
+
+    /// REGRESSION: the same for a sink that is mono itself, such as a
+    /// Bluetooth headset in call mode.
+    #[test]
+    fn stereo_output_plays_to_a_mono_sink() {
+        let outs = [out(10, "FL"), out(11, "FR")];
+        assert_eq!(pairs(&outs, &[inp(20, "MONO")]), vec![(10, 20), (11, 20)]);
     }
 
     /// A named multi-channel device (surround profile: FL/FR/RL/RR) is

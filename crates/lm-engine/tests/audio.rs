@@ -818,3 +818,139 @@ fn hardware_strip_captures_the_selected_channel_pair() {
     let [peak, ..] = rig.measure(&out, 500);
     assert!(peak > -20.0, "pair AUX0/AUX1 should carry the tone again (peak {peak} dBFS)");
 }
+
+// ---- the whole engine --------------------------------------------------------
+
+/// The real engine thread, started on whatever is in the (temporary) config dir.
+struct RunningEngine {
+    handle: lm_engine::engine::EngineHandle,
+    state: lm_protocol::AppState,
+}
+
+impl RunningEngine {
+    fn start() -> Self {
+        require_private_daemon();
+        let handle = lm_engine::engine::spawn();
+        let mut e = Self { handle, state: Default::default() };
+        e.wait("the first state", |s| !s.strips.is_empty());
+        e
+    }
+
+    /// Follow the engine's states until `ok`, for at most 5 s.
+    fn wait(&mut self, what: &str, ok: impl Fn(&lm_protocol::AppState) -> bool) {
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while !ok(&self.state) {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            match self.handle.evt_rx.recv_timeout(left) {
+                Ok(lm_protocol::EngineEvent::State(s)) => self.state = s,
+                Ok(_) => {}
+                Err(_) => panic!("timed out waiting for {what}"),
+            }
+        }
+    }
+
+    fn send(&self, cmd: lm_protocol::EngineCommand) {
+        assert!(self.handle.cmd_tx.send(cmd).is_ok(), "engine is gone");
+    }
+
+    /// Shut down and wait for the thread to end (its event channel closes).
+    fn stop(self) {
+        self.send(lm_protocol::EngineCommand::Shutdown);
+        while self.handle.evt_rx.recv_timeout(Duration::from_secs(5)).is_ok() {}
+    }
+}
+
+/// Start from an empty config dir (the harness's temporary one).
+fn clear_config() -> std::path::PathBuf {
+    require_private_daemon();
+    let dir = lm_engine::persist::config_dir();
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("profiles")).unwrap();
+    dir
+}
+
+fn test_sink(rig: &Rig, name: &str, position: &str) -> Node {
+    rig.core
+        .create_object::<Node>(
+            "adapter",
+            &properties! {
+                "factory.name" => "support.null-audio-sink",
+                "node.name" => name,
+                "media.class" => "Audio/Sink",
+                "audio.position" => position,
+                "object.linger" => "false",
+                "adapter.auto-port-config" => "{ mode = dsp, monitor = false, control = false, position = preserve }",
+            },
+        )
+        .expect("test sink")
+}
+
+/// REGRESSION: with the last profile unreadable, the engine built a default
+/// mixer and saved it over a perfectly good "Default" profile.
+#[test]
+#[ignore = "requires a PipeWire daemon; run with `make test-audio`"]
+fn a_damaged_profile_does_not_cost_the_default_one() {
+    let dir = clear_config();
+    let mut kept = strip(7);
+    kept.label = "Keep me".into();
+    let good = lm_engine::persist::Profile {
+        take_default_output: false,
+        volume_device: None,
+        strips: vec![kept],
+        buses: vec![bus_a1()],
+    };
+    lm_engine::persist::save_profile("Default", &good).unwrap();
+    std::fs::write(dir.join("profiles/TV.toml"), "strips = 5").unwrap();
+    std::fs::write(dir.join("config.toml"), "last_profile = \"TV\"\n").unwrap();
+
+    let e = RunningEngine::start();
+    assert_eq!(e.state.profile_name, "Default");
+    assert_eq!(e.state.strips[0].label, "Keep me");
+    e.stop();
+    assert_eq!(std::fs::read_to_string(dir.join("profiles/TV.toml.damaged")).unwrap(), "strips = 5");
+}
+
+/// REGRESSION: the first start built its mixer before the session's default
+/// devices were known and played to an arbitrary output.
+#[test]
+#[ignore = "requires a PipeWire daemon; run with `make test-audio`"]
+fn the_first_start_plays_to_the_default_output() {
+    clear_config();
+    let rig = Rig::new();
+    // Several others, so that picking the default by chance is unlikely.
+    let _sinks: Vec<Node> =
+        (0..8).map(|i| test_sink(&rig, &format!("alsa_output.lm-other-{i}.stereo"), "FL,FR")).collect();
+    rig.settle(400);
+
+    let e = RunningEngine::start();
+    // The harness's daemon names it in the "default" metadata.
+    assert_eq!(e.state.buses[0].target_hw_key.as_deref(), Some(SINK));
+    e.stop();
+}
+
+/// REGRESSIONS: compressor / gate / limiter changes were never auto-saved,
+/// and a bus played nothing to a mono output.
+#[test]
+#[ignore = "requires a PipeWire daemon; run with `make test-audio`"]
+fn dynamics_are_saved_and_a_mono_output_gets_both_sides() {
+    use lm_protocol::{CompParams, EngineCommand};
+    clear_config();
+    let rig = Rig::new();
+    let mono = "alsa_output.lm-mono.mono";
+    let _sink = test_sink(&rig, mono, "MONO");
+    rig.settle(300);
+
+    let mut e = RunningEngine::start();
+    let (id, bus) = (e.state.strips[0].id, e.state.buses[0].clone());
+    e.send(EngineCommand::SetBusTarget { bus: bus.id, hw_key: mono.into(), channels: None });
+    e.wait("the mono target", |s| s.buses[0].target_hw_key.as_deref() == Some(mono));
+    rig.settle(800);
+    assert_eq!(rig.link_count(&bus.tap_node(), mono), 2);
+
+    let comp = CompParams { enabled: true, threshold_db: -33.0, ..Default::default() };
+    e.send(EngineCommand::SetCompParams { strip: id, params: comp });
+    rig.settle(5600); // the auto-save timer runs every 5 s
+    let saved = lm_engine::persist::load_profile(&e.state.profile_name).expect("saved profile");
+    assert_eq!(saved.strips[0].comp, comp);
+    e.stop();
+}

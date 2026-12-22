@@ -28,18 +28,6 @@ class MixerStore {
   #dragging = new Set<string>();
 
   async init(): Promise<void> {
-    // The engine builds its PipeWire graph asynchronously at startup; the
-    // backend command also waits, so one retry covers slow cold starts.
-    let s: AppState;
-    try {
-      s = await ipc.getState();
-    } catch {
-      await new Promise((r) => setTimeout(r, 1000));
-      s = await ipc.getState();
-    }
-    this.#apply(s);
-    this.ready = true;
-    this.error = null;
     ipc.onMeters((frame) =>
       ingestFrame(
         frame,
@@ -47,7 +35,17 @@ class MixerStore {
         this.buses.map((x) => x.id),
       ),
     );
+    // The engine builds its PipeWire graph asynchronously at startup, which
+    // can take a while (no sound card yet): the first state then arrives as
+    // an event, so listen before asking.
     ipc.onStateChanged((state) => this.#apply(state, true));
+    while (!this.ready) {
+      try {
+        this.#apply(await ipc.getState());
+      } catch {
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
   }
 
   #apply(s: AppState, guardDragging = false): void {
@@ -80,6 +78,8 @@ class MixerStore {
     this.profiles = s.profiles ?? [s.profileName];
     this.takeDefaultOutput = s.takeDefaultOutput;
     this.volumeDevice = s.volumeDevice ?? null;
+    this.ready = true;
+    this.error = null;
   }
 
   setVolumeDevice(node: string | null): void {

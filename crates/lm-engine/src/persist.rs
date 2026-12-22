@@ -101,7 +101,13 @@ pub fn load_profile(name: &str) -> Option<Profile> {
             Some(p)
         }
         Err(e) => {
-            tracing::warn!("profile {name} unreadable, using defaults: {e}");
+            // The caller goes on without this profile and will save a new one
+            // under the same name: keep the damaged file for a rescue by hand.
+            let kept = path.with_extension("toml.damaged");
+            tracing::warn!("profile {name} unreadable, kept as {}: {e}", kept.display());
+            if let Err(e) = fs::rename(&path, &kept) {
+                tracing::warn!("could not keep {}: {e}", path.display());
+            }
             None
         }
     }

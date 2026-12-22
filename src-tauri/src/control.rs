@@ -55,6 +55,21 @@ pub fn socket_path() -> PathBuf {
     }
 }
 
+/// `export` / `import` paths are meant relative to the caller's directory,
+/// not the running mixer's.
+pub fn absolute_paths(args: &[String]) -> Vec<String> {
+    match args.split_first() {
+        Some((cmd, rest)) if (cmd == "export" || cmd == "import") && !rest.is_empty() => {
+            let path = rest.join(" ");
+            let path = std::path::absolute(&path)
+                .map(|p| p.display().to_string())
+                .unwrap_or(path);
+            vec![cmd.clone(), path]
+        }
+        _ => args.to_vec(),
+    }
+}
+
 /// Send `args` to the running instance; returns its reply line.
 pub fn send(args: &[String]) -> Result<String, String> {
     let mut stream =
@@ -72,7 +87,6 @@ pub fn send(args: &[String]) -> Result<String, String> {
     Ok(reply.trim_end().to_string())
 }
 
-/// What the app does for one `ctl` request.
 /// What a desktop notification should report after a command.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Notify {
@@ -117,6 +131,7 @@ pub fn mics_muted(state: &AppState) -> bool {
     mics.peek().is_some() && mics.all(|s| s.mute)
 }
 
+/// What the app does for one `ctl` request.
 #[derive(Debug)]
 pub enum Action {
     /// Forward to the engine. `notify` = what to report on once the engine
@@ -634,6 +649,20 @@ mod tests {
             None,
             "profile switches do not beep"
         );
+    }
+
+    /// REGRESSION: `ctl export backup.json` landed in the directory the mixer
+    /// was started from.
+    #[test]
+    fn backup_paths_are_relative_to_the_caller() {
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(
+            absolute_paths(&args(&["export", "my", "backup.json"])),
+            ["export".to_string(), cwd.join("my backup.json").display().to_string()]
+        );
+        assert_eq!(absolute_paths(&args(&["import", "/x/b.json"])), ["import", "/x/b.json"]);
+        assert_eq!(absolute_paths(&args(&["export"])), ["export"]);
+        assert_eq!(absolute_paths(&args(&["profile", "a", "b"])), ["profile", "a", "b"]);
     }
 
     #[test]
