@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { ui } from "../lib/state/ui.svelte";
+  import { themeOf } from "../lib/themes";
   import { vdrag } from "../lib/utils/vdrag";
 
   interface Props {
@@ -60,6 +62,7 @@
 
 <div
   class="knob"
+  class:off={bypassed}
   role="slider"
   tabindex="0"
   aria-label={label}
@@ -84,13 +87,16 @@
   }}
 >
   <svg width="28" height="28" viewBox="0 0 28 28">
-    <path d={trackPath} stroke="var(--border-1)" stroke-width="2" fill="none" />
+    <path class="ktrack" d={trackPath} stroke="var(--border-1)" stroke-width="2" fill="none" />
     {#if valuePath}
-      <path d={valuePath} stroke={bypassed ? "var(--text-3)" : "var(--accent)"} stroke-width="2" fill="none" />
+      <path class="kval" d={valuePath} stroke={bypassed ? "var(--text-3)" : "var(--accent)"} stroke-width="2" fill="none" />
     {/if}
-    <circle cx="14" cy="14" r="8.5" fill="var(--bg-3)" stroke="var(--border-0)" />
-    <line x1="14" y1="11.5" x2="14" y2="7" stroke="var(--text-1)" stroke-width="2" stroke-linecap="round" transform="rotate({angle} 14 14)" />
+    <circle class="kcap" cx="14" cy="14" r="8.5" fill="var(--bg-3)" stroke="var(--border-0)" />
+    <line class="kptr" x1="14" y1="11.5" x2="14" y2="7" stroke="var(--text-1)" stroke-width="2" stroke-linecap="round" transform="rotate({angle} 14 14)" />
   </svg>
+  {#if themeOf(ui.theme).textKnobs}
+    <div class="ktext" aria-hidden="true">[{"#".repeat(Math.round(t * 8)).padEnd(8, ".")}]</div>
+  {/if}
   {#if onenabledchange}
     <button
       class="lbl lblbtn"

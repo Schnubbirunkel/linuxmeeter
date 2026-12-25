@@ -123,6 +123,9 @@ export interface MeterFrame {
   stripsPre?: number[][];
   /** Each bus's mix before gain and limiter. */
   busesPre?: number[][];
+  /** RMS per spectrum band (dBFS), only while the theme with a spectrum is on. */
+  stripBands?: number[][];
+  busBands?: number[][];
 }
 
 /** s/b: strip/bus output; sp/bp: before the strip's dynamics / the bus limiter. */

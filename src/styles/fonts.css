@@ -32,3 +32,62 @@
   font-style: normal;
   font-display: block;
 }
+
+/* Theme fonts (latin). All OFL, except Permanent Marker (Apache 2.0). They are
+   only read from disk when a theme uses them. */
+
+@font-face {
+  font-family: "Barlow Condensed";
+  src: url("../assets/fonts/BarlowCondensed-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Barlow Condensed";
+  src: url("../assets/fonts/BarlowCondensed-SemiBold.woff2") format("woff2");
+  font-weight: 600 700;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Permanent Marker";
+  src: url("../assets/fonts/PermanentMarker-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Archivo Narrow";
+  src: url("../assets/fonts/ArchivoNarrow.woff2") format("woff2");
+  font-weight: 500 700;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Doto";
+  src: url("../assets/fonts/Doto-Black.woff2") format("woff2");
+  font-weight: 900;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "VT323";
+  src: url("../assets/fonts/VT323-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Chakra Petch";
+  src: url("../assets/fonts/ChakraPetch-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Chakra Petch";
+  src: url("../assets/fonts/ChakraPetch-SemiBold.woff2") format("woff2");
+  font-weight: 600 700;
+  font-display: block;
+}

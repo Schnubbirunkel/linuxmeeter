@@ -1,5 +1,11 @@
 Fork of [dslapelis/linuxmeeter](https://github.com/dslapelis/linuxmeeter).
 
+## New in 0.6.14
+
+- **Themes.** Settings → Theme has four new looks besides the standard one: **Silver 82 (dark)**, a hi-fi rack in dark brushed metal with a spectrum display per channel (measured from the audio, not made up), **Phosphor terminal**, a green tube monitor with a level trace in the title bar, **RGB night**, where every channel has its own colour and light behind it that follows the level, and **Console 78**, a studio desk with wooden cheeks, lit buttons and swinging VU needles. The choice applies at once and is remembered.
+- **A little more motion in the standard theme.** Faders glide when a profile, a shortcut or the phone moves them, panels, menus and new strips fade in, and the clip lamp glows with the signal.
+- Animations stop in silence and while the window is hidden.
+
 ## New in 0.6.13
 
 - **Linuxmeeter tells you about updates.** It looks for a new version shortly after starting and every three hours, on the channel chosen in Settings, and shows a banner at the top of the window. UPDATE installs it right there, NOTES opens the release page, LATER hides that version until the next start. While the window is hidden you get one desktop notification per version instead (if notifications are on).

@@ -107,6 +107,14 @@ let mockAutostart = false;
 let mockNotifications = true;
 let mockMicTone = true;
 let mockChannelSelectors = true;
+let mockTheme = new URLSearchParams(location.search).get("theme") ?? "standard";
+
+/** A plausible spectrum around `level`; only the theme with a display gets one. */
+function mockBands(level: number, t: number, i: number): number[] {
+  return [-14, -8, -4, -3, -4, -6, -9, -12, -15, -19, -25].map((shape, b) =>
+    level < -80 ? -90 : Math.round(level + shape + 6 * Math.sin(t * (2 + b * 0.7) + b * 1.7 + i)),
+  );
+}
 let mockChannel: "stable" | "edge" = "stable";
 let mockUpdateDismissed = false;
 function mockUpdate(channel: UpdateChannel): UpdateInfo {
@@ -189,6 +197,10 @@ function startSim(): void {
     });
 
     const frame: MeterFrame = { seq: seq++, strips: stripFrames, buses: busFrames, stripsPre, busesPre };
+    if (mockTheme === "silver") {
+      frame.stripBands = stripFrames.map((f, i) => mockBands(f[2]!, t, i));
+      frame.busBands = busFrames.map((f, i) => mockBands(f[2]!, t, i + 9));
+    }
     for (const cb of meterSubs) cb(frame);
   }, 33);
 }
@@ -295,6 +307,11 @@ export const mockIpc: Ipc = {
   getMicTone: () => Promise.resolve(mockMicTone),
   setMicTone: (on) => {
     mockMicTone = on;
+    return Promise.resolve();
+  },
+  getTheme: () => Promise.resolve(mockTheme),
+  setTheme: (theme) => {
+    mockTheme = theme;
     return Promise.resolve();
   },
   getChannelSelectors: () => Promise.resolve(mockChannelSelectors),

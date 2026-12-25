@@ -4,6 +4,7 @@
   import { ui } from "../lib/state/ui.svelte";
   import StripHeader from "./StripHeader.svelte";
   import Meter from "./Meter.svelte";
+  import StripDisplay from "./StripDisplay.svelte";
   import Scale from "./Scale.svelte";
   import Fader from "./Fader.svelte";
   import DbReadout from "./DbReadout.svelte";
@@ -13,9 +14,11 @@
   import { limiterReduction } from "../lib/utils/dynamics";
 
   interface Props {
+    /** Colour of this channel (degrees), for the themes that give each its own. */
+    hue: number;
     bus: BusState;
   }
-  let { bus }: Props = $props();
+  let { hue, bus }: Props = $props();
 
   let isVirtual = $derived(bus.targetHwKey === null);
   let deviceOptions = $derived(
@@ -38,7 +41,7 @@
   });
 </script>
 
-<div class="strip" class:offline={!bus.online}>
+<div class="strip" data-meter={`b:${bus.id}`} style:--hue={hue} class:offline={!bus.online}>
   <StripHeader
     label={bus.label}
     busBadge={bus.id}
@@ -59,8 +62,9 @@
     removeTitle="Remove this bus"
   />
 
+  <StripDisplay key={`b:${bus.id}`} />
   <div class="mf">
-    <Meter key={`b:${bus.id}`} />
+    <Meter key={`b:${bus.id}`} {hue} />
     <Scale />
     <Fader
       value={bus.gainDb}

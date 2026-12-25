@@ -571,6 +571,22 @@ fn set_mic_tone(on: bool) -> Result<(), String> {
     settings::update(|s| s.mic_tone = on)
 }
 
+/// Only this theme shows a spectrum, so only it makes the engine measure one.
+fn apply_theme(cmd_tx: &pipewire::channel::Sender<EngineCommand>, theme: &str) {
+    let _ = cmd_tx.send(EngineCommand::SetSpectrum { on: theme == "silver" });
+}
+
+#[tauri::command]
+fn get_theme() -> String {
+    settings::get().theme
+}
+
+#[tauri::command]
+fn set_theme(theme: String, data: tauri::State<'_, AppData>) -> Result<(), String> {
+    apply_theme(&data.cmd_tx, &theme);
+    settings::update(|s| s.theme = theme)
+}
+
 #[tauri::command]
 fn get_channel_selectors() -> bool {
     settings::get().channel_selectors
@@ -1045,6 +1061,7 @@ fn main() {
 
     let engine = lm_engine::engine::spawn();
     let cmd_tx = engine.cmd_tx.clone();
+    apply_theme(&cmd_tx, &settings::get().theme);
     let state: Arc<RwLock<Option<AppState>>> = Arc::new(RwLock::new(None));
     let notifier = notify::Notifier::spawn();
     // What to report on once the engine's next State arrives.
@@ -1112,6 +1129,8 @@ fn main() {
             set_shortcut,
             get_mic_tone,
             set_mic_tone,
+            get_theme,
+            set_theme,
             get_channel_selectors,
             set_channel_selectors,
             check_update,

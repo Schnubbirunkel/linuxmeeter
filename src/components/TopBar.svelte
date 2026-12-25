@@ -5,6 +5,8 @@
   import { startDragging } from "../lib/window";
   import { ui } from "../lib/state/ui.svelte";
   import WindowControls from "./WindowControls.svelte";
+  import LevelTrace from "./LevelTrace.svelte";
+  import { themeOf } from "../lib/themes";
   import ProfileMenu from "./ProfileMenu.svelte";
 
   let autostart = $state(false);
@@ -29,6 +31,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -- window-drag surface, not a semantic control -->
 <header class="topbar" {onpointerdown}>
   <div class="wordmark">LINUXMEETER</div>
+  {#if themeOf(ui.theme).trace}<LevelTrace />{/if}
   <div class="center">
     <ProfileMenu />
     <button

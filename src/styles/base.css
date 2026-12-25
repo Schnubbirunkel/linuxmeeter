@@ -42,6 +42,41 @@ input {
   outline-offset: 1px;
 }
 
+/* ---- motion: short, and only when something changes ---- */
+button {
+  transition:
+    background-color 0.14s,
+    color 0.14s,
+    border-color 0.14s,
+    box-shadow 0.14s;
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.scrim {
+  animation: fade-in 0.16s ease-out;
+}
+.scrim > .panel {
+  animation: rise-in 0.2s ease-out;
+}
+.menu {
+  animation: fade-in 0.12s ease-out;
+}
+.banner {
+  animation: fade-in 0.3s ease-out;
+}
+.striprow > .strip {
+  animation: rise-in 0.28s ease-out;
+}
+
 /* Custom scrollbars (WebKitGTK + Chromium). */
 ::-webkit-scrollbar {
   width: 6px;

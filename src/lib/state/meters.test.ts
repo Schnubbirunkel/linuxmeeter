@@ -1,5 +1,15 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { advance, clearAllClips, clearClip, getMeter, ingestFrame } from "./meters";
+import {
+  advance,
+  advanceDisplay,
+  bandRow,
+  clearAllClips,
+  clearClip,
+  getMeter,
+  ingestFrame,
+  VU_REF_DB,
+  vuDeflection,
+} from "./meters";
 import type { MeterFrame, MeterKey } from "../types";
 
 const frame = (strips: number[][], buses: number[][] = []): MeterFrame => ({
@@ -149,5 +159,45 @@ describe("clip latch", () => {
 
   it("ignores an unknown key", () => {
     expect(() => clearClip("s:999999")).not.toThrow();
+  });
+});
+
+/// The theme displays keep the loop awake, so they have to come to rest.
+describe("theme displays", () => {
+  it("puts 0 VU at about 70 % and +3 VU at full scale", () => {
+    expect(vuDeflection(VU_REF_DB)).toBeCloseTo(0.708, 2);
+    expect(vuDeflection(VU_REF_DB + 3)).toBeCloseTo(1);
+    expect(vuDeflection(0)).toBe(1);
+    expect(vuDeflection(-90)).toBeLessThan(0.001);
+  });
+
+  it("swings the needle to the level and then settles", () => {
+    ingestFrame(frame([[-10, -10, VU_REF_DB, VU_REF_DB]]), [70], []);
+    const m = getMeter("s:70");
+    let n = 0;
+    while (advanceDisplay(m, 1 / 30, true)) expect(n++).toBeLessThan(60);
+    expect(m.vu).toBeCloseTo(0.708, 1);
+    m.dirty = false;
+    expect(advanceDisplay(m, 1 / 30, true)).toBe(false);
+    expect(m.dirty).toBe(false);
+  });
+
+  it("leaves the needle alone in themes without one", () => {
+    ingestFrame(frame([[-3, -3, -6, -6]]), [71], []);
+    expect(advanceDisplay(getMeter("s:71"), 1 / 30, false)).toBe(false);
+    expect(getMeter("s:71").vu).toBe(0);
+  });
+
+  it("maps bands by position, rises at once and falls to rest", () => {
+    ingestFrame({ ...frame([[]], [[]]), stripBands: [[-20, -90]], busBands: [[-30, -40]] }, [72], ["A2"]);
+    const m = getMeter("s:72");
+    expect(advanceDisplay(m, 1 / 30, false)).toBe(false);
+    expect(m.bands[0]).toBe(-20);
+    expect(getMeter("b:A2").bandTargets).toEqual([-30, -40]);
+    ingestFrame({ ...frame([[]]), stripBands: [[-90, -90]] }, [72], []);
+    expect(advanceDisplay(m, 1 / 30, false)).toBe(true);
+    let n = 0;
+    while (advanceDisplay(m, 1 / 30, false)) expect(n++).toBeLessThan(90);
+    expect(bandRow(m.bands[0]!)).toBe(0);
   });
 });

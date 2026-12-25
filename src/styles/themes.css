@@ -1,0 +1,806 @@
+/* The optional looks (Settings → Theme). Each one sets the tokens, which is all
+   the panels, menus and banners need, and then dresses the mixer itself.
+   What moves is drawn on the meters' canvases (lib/themes.ts); nothing here
+   animates, and nothing lies on top of the whole window: the meters repaint
+   30 times a second, and everything above them would be blended each time. */
+
+/* ======================== Silver 82 (dark) ======================== */
+:root[data-theme="silver"] {
+  --bg-0: #0b0e0f;
+  --bg-1: #26292c;
+  --bg-2: #2c3033;
+  --bg-3: #3a3f43;
+  --bg-4: #484e53;
+  --border-0: #15181a;
+  --border-1: #60676c;
+  --hl-top: rgba(255, 255, 255, 0.13);
+  --text-1: #f1f3f3;
+  --text-2: #bcc3c6;
+  --text-3: #959da1;
+  --accent: #7df7e6;
+  --accent-hi: #b3fff4;
+  --accent-lo: #43c2b0;
+  --accent-glow: rgba(125, 247, 230, 0.13);
+  --on-accent: #04201c;
+  --meter-green: #57c9b8;
+  --solo: #ffc04a;
+  --fader-h: 130px;
+}
+:root[data-theme="silver"] .app {
+  --ui: "Archivo Narrow", "Inter Variable", sans-serif;
+  --mono: "Archivo Narrow", "Inter Variable", sans-serif;
+  font-family: var(--ui);
+}
+:root[data-theme="silver"] .topbar,
+:root[data-theme="silver"] .rack {
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.022) 0 1px, transparent 1px 3px, rgba(0, 0, 0, 0.06) 3px 4px),
+    linear-gradient(#3b4044, #2b2f32 40%, #222528);
+}
+:root[data-theme="silver"] .topbar {
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.022) 0 1px, transparent 1px 3px, rgba(0, 0, 0, 0.06) 3px 4px),
+    #3b4044;
+  border-bottom-color: #121416;
+}
+:root[data-theme="silver"] .wordmark {
+  font-size: 16px;
+  letter-spacing: 0.22em;
+  color: var(--text-1);
+}
+:root[data-theme="silver"] .wordmark::before,
+:root[data-theme="phosphor"] .wordmark::before,
+:root[data-theme="rgb"] .wordmark::before,
+:root[data-theme="console"] .wordmark::before {
+  display: none;
+}
+:root[data-theme="silver"] .grouplabel {
+  font-size: 13px;
+}
+:root[data-theme="silver"] .strip {
+  background: none;
+  border: 0;
+  border-left: 1px solid #141618;
+  border-radius: 0;
+  box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.12);
+  padding: 0 8px 2px;
+}
+:root[data-theme="silver"] .strip .head {
+  background: #080c0d;
+  border-radius: 3px 3px 0 0;
+  padding: 5px 6px 4px;
+  margin-bottom: -10px;
+}
+:root[data-theme="silver"] .display {
+  border-radius: 0 0 3px 3px;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+:root[data-theme="silver"] .strip .name {
+  font: 900 13px/18px "Doto", var(--ui);
+  color: var(--accent);
+}
+:root[data-theme="silver"] .busid {
+  font: 900 13px/18px "Doto", var(--ui);
+  letter-spacing: 0;
+  color: #ff9a4a;
+}
+:root[data-theme="silver"] .strip .dev {
+  background: none;
+  border-color: #1d2a2a;
+  box-shadow: none;
+  color: #9fcac4;
+  height: 20px;
+  font-size: 12px;
+}
+:root[data-theme="silver"] :is(.chbadge, .ch) {
+  background: none;
+  border-color: #1d2a2a;
+  box-shadow: none;
+  color: #8fb3ae;
+  height: 18px;
+}
+:root[data-theme="silver"] .tick {
+  font-size: 11px;
+  color: var(--text-2);
+}
+:root[data-theme="silver"] .tick.zero {
+  color: var(--text-1);
+}
+:root[data-theme="silver"] .track {
+  width: 6px;
+  background: linear-gradient(90deg, #060708, #1b1e20);
+  box-shadow: 1px 0 0 rgba(255, 255, 255, 0.16);
+}
+:root[data-theme="silver"] .fader .handle {
+  left: 3px;
+  width: 28px;
+  height: 20px;
+  margin-top: -3px;
+  border: 0;
+  background: linear-gradient(#f3f5f5, #b9bebf 38%, #6a6f72 45%, #15181a 46%, #15181a 54%, #6a6f72 55%, #cdd1d2 64%, #868b8e);
+  box-shadow: 0 3px 5px rgba(0, 0, 0, 0.5);
+}
+:root[data-theme="silver"] .fader .handle::after {
+  display: none;
+}
+:root[data-theme="silver"] .readout {
+  font-size: 13px;
+  font-weight: 600;
+}
+:root[data-theme="silver"] .sep,
+:root[data-theme="phosphor"] .strip .sep,
+:root[data-theme="rgb"] .strip .sep,
+:root[data-theme="console"] .strip .sep {
+  display: none;
+}
+/* Turned metal: a conic gradient behind a see-through cap. */
+:root[data-theme="silver"] .app .knob {
+  position: relative;
+}
+:root[data-theme="silver"] .app .knob::before {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  width: 20px;
+  height: 20px;
+  margin-left: -10px;
+  border-radius: 50%;
+  background: conic-gradient(from 20deg, #e9ebeb, #8b9092, #dfe2e2, #83888a, #e9ebeb, #909597, #e4e6e6, #868b8d, #e9ebeb);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+}
+:root[data-theme="silver"] .app .knob svg {
+  position: relative;
+}
+:root[data-theme="silver"] .app .kcap {
+  fill: transparent;
+  stroke: none;
+}
+:root[data-theme="silver"] .app .kptr {
+  stroke: #101314;
+}
+:root[data-theme="silver"] .app .ktrack {
+  stroke: #7c8488;
+  stroke-width: 2.5;
+  stroke-dasharray: 1 4.65;
+}
+:root[data-theme="silver"] .app .kval {
+  stroke-width: 2.5;
+  stroke-dasharray: 1 4.65;
+}
+:root[data-theme="silver"] .app .knob.off .kval {
+  stroke: none;
+}
+:root[data-theme="silver"] .app .lbl {
+  font-size: 11.5px;
+}
+:root[data-theme="silver"] .rack :is(.pbtn, .limbtn, .rbtn, .msbtn) {
+  position: relative;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding-left: 7px;
+  color: var(--text-1);
+  background: linear-gradient(#4d5358, #33383b);
+  border-color: #17191b;
+}
+:root[data-theme="silver"] .rack :is(.pbtn, .limbtn, .rbtn, .msbtn)::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  width: 3px;
+  height: 8px;
+  margin-top: -4px;
+  border-radius: 1px;
+  background: #1a1410;
+}
+:root[data-theme="silver"] .rack :is(.pbtn, .limbtn, .rbtn, .msbtn):hover {
+  background: linear-gradient(#585f64, #3d4347);
+}
+:root[data-theme="silver"] .rack :is(.pbtn, .limbtn, .rbtn, .msbtn).active {
+  color: #fff;
+  background: linear-gradient(#2a2e31, #363b3f);
+  border-color: #17191b;
+}
+:root[data-theme="silver"] .rack :is(.pbtn, .limbtn, .rbtn, .msbtn).active::before {
+  background: #ff5a2b;
+  box-shadow: 0 0 5px 1px rgba(255, 106, 58, 0.75);
+}
+:root[data-theme="silver"] .rack .msbtn.m.active {
+  background: #c5341d;
+}
+:root[data-theme="silver"] .rack .msbtn.m.active::before {
+  background: #ffe0d8;
+}
+:root[data-theme="silver"] .rack .msbtn.s.active::before {
+  background: #ffc04a;
+  box-shadow: 0 0 5px 1px rgba(255, 192, 74, 0.7);
+}
+:root[data-theme="silver"] .pad {
+  background: #080c0d;
+  height: 46px;
+}
+:root[data-theme="silver"] .pad .dot {
+  border-radius: 1px;
+  border: 0;
+  background: #5f8984;
+}
+:root[data-theme="silver"] .pad .dot.hot {
+  background: var(--accent);
+}
+:root[data-theme="silver"] .topbar :is(.toggle, .chip) {
+  font-size: 12px;
+  font-weight: 600;
+}
+:root[data-theme="silver"] .topbar .toggle:not(.active) {
+  color: var(--text-2);
+}
+
+/* ======================= Phosphor terminal ======================== */
+:root[data-theme="phosphor"] {
+  --p: #5dff8f;
+  --bg-0: #030604;
+  --bg-1: #050806;
+  --bg-2: #07100a;
+  --bg-3: #0c1a11;
+  --bg-4: #143020;
+  --border-0: #24573a;
+  --border-1: #37865a;
+  --hl-top: transparent;
+  --text-1: var(--p);
+  --text-2: #4fce78;
+  --text-3: #42a864;
+  --accent: var(--p);
+  --accent-hi: #b0ffc9;
+  --accent-lo: #38b560;
+  --accent-glow: rgba(93, 255, 143, 0.13);
+  --on-accent: #031007;
+  --meter-green: #3fbf68;
+  --meter-amber: #5dff8f;
+  --meter-red: #d5ffe2;
+  --mute: #5dff8f;
+  --solo: #5dff8f;
+  --fader-h: 130px;
+  --ui: "JetBrains Mono", ui-monospace, monospace;
+}
+:root[data-theme="phosphor"] :is(.closebtn, .winbtn.close, .rm.armed, .del):hover,
+:root[data-theme="phosphor"] .rm.armed {
+  color: var(--on-accent);
+}
+:root[data-theme="phosphor"] .app {
+  --ui: "VT323", "JetBrains Mono", monospace;
+  --mono: "VT323", "JetBrains Mono", monospace;
+  font-family: var(--ui);
+}
+/* The tube's lines are part of the background, not a layer over the picture. */
+:root[data-theme="phosphor"] .rack {
+  background: repeating-linear-gradient(#08130c 0 1px, #040805 1px 3px);
+}
+:root[data-theme="phosphor"] .wordmark {
+  font-size: 0;
+  letter-spacing: 0;
+  color: var(--p);
+}
+:root[data-theme="phosphor"] .wordmark::after {
+  content: "linuxmeeter@pipewire:~$";
+  font: 400 18px var(--ui);
+}
+:root[data-theme="phosphor"] .grouplabel {
+  font-size: 17px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: lowercase;
+}
+:root[data-theme="phosphor"] .strip {
+  background: none;
+  border-color: var(--border-1);
+  border-radius: 0;
+  box-shadow: none;
+}
+:root[data-theme="phosphor"] .strip .name {
+  font-size: 18px;
+  line-height: 18px;
+  font-weight: 400;
+}
+:root[data-theme="phosphor"] .busid {
+  font: 400 17px/16px var(--mono);
+  letter-spacing: 0;
+  padding: 0 3px;
+  background: var(--p);
+  color: var(--on-accent);
+}
+:root[data-theme="phosphor"] .strip .dev {
+  font-size: 15px;
+  background: none;
+  border: 0;
+  border-bottom: 1px dashed var(--border-0);
+  border-radius: 0;
+  padding: 0;
+  height: 18px;
+}
+:root[data-theme="phosphor"] .strip .dev:disabled {
+  opacity: 0.8;
+}
+:root[data-theme="phosphor"] .app :is(.item, .menu input) {
+  font-size: 16px;
+}
+:root[data-theme="phosphor"] :is(.chbadge, .ch) {
+  font-size: 15px;
+  height: 18px;
+  background: none;
+  border-radius: 0;
+}
+:root[data-theme="phosphor"] .tick {
+  font-size: 14px;
+  font-weight: 400;
+}
+:root[data-theme="phosphor"] .track {
+  width: 0;
+  background: none;
+  border-left: 2px dotted var(--border-0);
+  border-radius: 0;
+  box-shadow: none;
+}
+:root[data-theme="phosphor"] .fader .handle {
+  left: 3px;
+  width: 28px;
+  background: var(--p);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+:root[data-theme="phosphor"] .fader .handle::after {
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--on-accent);
+}
+:root[data-theme="phosphor"] .readout {
+  font-size: 17px;
+  line-height: 14px;
+  font-weight: 400;
+}
+:root[data-theme="phosphor"] .readout::before {
+  content: "[";
+}
+:root[data-theme="phosphor"] .readout::after {
+  content: " dB]";
+}
+:root[data-theme="phosphor"] .strip .knobs {
+  flex-wrap: wrap;
+  gap: 2px 0;
+  padding: 0;
+}
+:root[data-theme="phosphor"] .strip .knob {
+  width: 100%;
+  height: 17px;
+  flex-direction: row-reverse;
+  justify-content: space-between;
+}
+:root[data-theme="phosphor"] .strip .knob svg {
+  display: none;
+}
+:root[data-theme="phosphor"] .ktext {
+  font: 400 17px/17px var(--mono);
+  color: var(--p);
+}
+:root[data-theme="phosphor"] .panel .ktext {
+  display: none;
+}
+:root[data-theme="phosphor"] .knob.off .ktext {
+  color: var(--text-3);
+}
+:root[data-theme="phosphor"] .strip .lbl {
+  font: 400 16px/17px var(--mono);
+  letter-spacing: 0;
+}
+:root[data-theme="phosphor"] .strip .lbl.val {
+  font-size: 14px;
+}
+:root[data-theme="phosphor"] .strip :is(.panelbtns, .btncol) {
+  width: 100%;
+  flex-direction: row;
+}
+:root[data-theme="phosphor"] .rack :is(.pbtn, .limbtn, .rbtn, .msbtn) {
+  flex: 1;
+  width: auto;
+  height: 20px;
+  font-size: 17px;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1;
+  color: var(--text-2);
+  background: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+:root[data-theme="phosphor"] .rack :is(.pbtn, .limbtn, .rbtn, .msbtn):hover {
+  background: var(--bg-4);
+}
+:root[data-theme="phosphor"] .rack :is(.pbtn, .limbtn, .rbtn, .msbtn).active {
+  color: var(--on-accent);
+  background: var(--p);
+  border-color: var(--p);
+}
+/* Mute and solo have to stand out without a second colour. */
+:root[data-theme="phosphor"] .rack .msbtn.active {
+  outline: 1px solid var(--p);
+  outline-offset: 1px;
+}
+:root[data-theme="phosphor"] .pad {
+  height: 42px;
+  border-radius: 0;
+  box-shadow: none;
+}
+:root[data-theme="phosphor"] .axis {
+  background: var(--border-0);
+}
+:root[data-theme="phosphor"] .pad .dot {
+  border-radius: 0;
+  border: 0;
+  background: var(--text-3);
+}
+:root[data-theme="phosphor"] .pad .dot.hot {
+  background: var(--p);
+}
+:root[data-theme="phosphor"] .wrap > .lbl {
+  display: none;
+}
+:root[data-theme="phosphor"] .topbar :is(.toggle, .chip) {
+  font-size: 16px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--p);
+  background: none;
+  border-radius: 0;
+}
+:root[data-theme="phosphor"] .topbar .toggle.active {
+  color: var(--on-accent);
+  background: var(--p);
+}
+:root[data-theme="phosphor"] .banner :is(.text, .btn) {
+  font-size: 15px;
+}
+
+/* =========================== RGB night ============================ */
+:root[data-theme="rgb"] {
+  --bg-0: #08080d;
+  --bg-1: #050508;
+  --bg-2: #0c0c13;
+  --bg-3: #181823;
+  --bg-4: #252536;
+  --border-0: #242433;
+  --border-1: #3a3a52;
+  --text-1: #f3f4fa;
+  --text-2: #a9adbf;
+  --text-3: #8286a0;
+  --accent: #a893ff;
+  --accent-hi: #c6b8ff;
+  --accent-lo: #7c62f0;
+  --accent-glow: rgba(168, 147, 255, 0.16);
+  --on-accent: #0d0628;
+  --mute: #ff3d5e;
+  --solo: #ffd84a;
+}
+:root[data-theme="rgb"] .app {
+  --ui: "Chakra Petch", "Inter Variable", sans-serif;
+  --mono: "Chakra Petch", "Inter Variable", sans-serif;
+  font-family: var(--ui);
+}
+:root[data-theme="rgb"] .strip {
+  --accent: hsl(var(--hue) 100% 70%);
+  --accent-hi: hsl(var(--hue) 100% 82%);
+  --meter-green: var(--accent);
+  --accent-glow: hsl(var(--hue) 80% 50% / 0.22);
+  border-color: transparent;
+  border-radius: 10px;
+}
+:root[data-theme="rgb"] .wordmark {
+  font-size: 14px;
+  color: transparent;
+  background: linear-gradient(90deg, #3df0ff, #a893ff, #ff5fc4, #ffa05a);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+:root[data-theme="rgb"] .grouplabel {
+  color: #fff;
+}
+:root[data-theme="rgb"] .strip .name {
+  font-size: 13px;
+}
+:root[data-theme="rgb"] .busid {
+  font-size: 12px;
+}
+:root[data-theme="rgb"] .strip :is(.dev, .chbadge, .ch) {
+  border-color: transparent;
+  border-radius: 4px;
+}
+:root[data-theme="rgb"] .mf {
+  gap: 4px;
+}
+:root[data-theme="rgb"] .tick {
+  font-size: 10px;
+}
+:root[data-theme="rgb"] .track {
+  background: linear-gradient(to top, var(--accent) var(--pos), #20202d 0);
+  box-shadow: none;
+}
+:root[data-theme="rgb"] .fader .handle {
+  left: 3px;
+  width: 28px;
+  background: #f6f7ff;
+  border: 0;
+  border-radius: 4px;
+  box-shadow:
+    0 0 0 3px var(--bg-2),
+    0 0 10px 3px var(--accent-glow);
+}
+:root[data-theme="rgb"] .fader .handle::after {
+  background: var(--accent);
+}
+:root[data-theme="rgb"] .readout {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+:root[data-theme="rgb"] .rack :is(.pbtn, .limbtn, .rbtn, .msbtn) {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  border-color: transparent;
+  border-radius: 4px;
+}
+:root[data-theme="rgb"] .rack :is(.pbtn, .limbtn, .rbtn).active {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+:root[data-theme="rgb"] .rack .msbtn.active {
+  color: #1b0006;
+}
+:root[data-theme="rgb"] .pad {
+  border-color: transparent;
+  border-radius: 4px;
+  background: radial-gradient(circle, hsl(var(--hue) 70% 17%), #101018 75%);
+}
+:root[data-theme="rgb"] .pad .dot {
+  border: 0;
+  background: #8286a0;
+}
+:root[data-theme="rgb"] .pad .dot.hot {
+  background: #fff;
+  box-shadow: 0 0 8px 3px var(--accent);
+}
+
+/* =========================== Console 78 =========================== */
+:root[data-theme="console"] {
+  --bg-0: #14181a;
+  --bg-1: #262c31;
+  --bg-2: #353e45;
+  --bg-3: #454f57;
+  --bg-4: #55616a;
+  --border-0: #1d2225;
+  --border-1: #6b7780;
+  --hl-top: rgba(255, 255, 255, 0.14);
+  --text-1: #f4f1e8;
+  --text-2: #d3d8d7;
+  --text-3: #aab3b5;
+  --accent: #ffc557;
+  --accent-hi: #ffdc94;
+  --accent-lo: #d9952a;
+  --accent-glow: rgba(255, 197, 87, 0.15);
+  --on-accent: #2c1a00;
+  --mute: #f0503b;
+  --solo: #ffc557;
+  --fader-h: 130px;
+}
+:root[data-theme="console"] .app {
+  --ui: "Barlow Condensed", "Inter Variable", sans-serif;
+  --mono: "Barlow Condensed", "Inter Variable", sans-serif;
+  font-family: var(--ui);
+}
+:root[data-theme="console"] .topbar {
+  background: linear-gradient(#3a444b, #2d363c);
+  border-bottom-color: #14181b;
+}
+:root[data-theme="console"] .wordmark {
+  font-size: 18px;
+  letter-spacing: 0.2em;
+  color: var(--text-1);
+}
+:root[data-theme="console"] .rack {
+  gap: 14px;
+  padding: 12px 36px;
+  background:
+    url("../assets/themes/wood.webp") left top / 26px 100% no-repeat,
+    url("../assets/themes/wood.webp") right top / 26px 100% no-repeat,
+    #23292d;
+}
+:root[data-theme="console"] .grouplabel {
+  font-size: 14px;
+  letter-spacing: 0.14em;
+}
+:root[data-theme="console"] .striprow {
+  gap: 3px;
+}
+:root[data-theme="console"] .strip {
+  padding: 19px 8px;
+  gap: 8px;
+  border: 0;
+  border-radius: 2px;
+  background:
+    radial-gradient(circle at 50% 9.5px, #c3c8c9 0 3.6px, #2a2f32 4.2px 5px, transparent 5.6px),
+    radial-gradient(circle at 50% calc(100% - 9.5px), #c3c8c9 0 3.6px, #2a2f32 4.2px 5px, transparent 5.6px),
+    linear-gradient(#5b6b76, #4c5b65);
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.18),
+    inset -2px 0 0 rgba(0, 0, 0, 0.2);
+}
+:root[data-theme="console"] .busgroup .strip {
+  background:
+    radial-gradient(circle at 50% 9.5px, #c3c8c9 0 3.6px, #2a2f32 4.2px 5px, transparent 5.6px),
+    radial-gradient(circle at 50% calc(100% - 9.5px), #c3c8c9 0 3.6px, #2a2f32 4.2px 5px, transparent 5.6px),
+    linear-gradient(#4a4f53, #3b4044);
+}
+/* A strip of tape, lettered with a marker. */
+:root[data-theme="console"] .nrow {
+  height: 22px;
+  padding: 0 6px;
+  align-items: center;
+  background: #efeada;
+}
+:root[data-theme="console"] .strip .name {
+  font: 400 13.5px/22px "Permanent Marker", var(--ui);
+  color: #1b1c22;
+}
+:root[data-theme="console"] .strip .name.edit {
+  color: var(--text-1);
+}
+:root[data-theme="console"] .busid {
+  font: 400 13.5px/22px "Permanent Marker", var(--ui);
+  letter-spacing: 0;
+  color: #a62820;
+}
+:root[data-theme="console"] .nrow .rm:not(.armed) {
+  color: #4b4b4b;
+}
+:root[data-theme="console"] .strip .dev {
+  height: 19px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-1);
+  background: rgba(0, 0, 0, 0.2);
+  border-color: transparent;
+  box-shadow: none;
+}
+:root[data-theme="console"] .strip .dev:disabled {
+  opacity: 0.85;
+}
+:root[data-theme="console"] .strip .dev svg {
+  color: inherit;
+}
+:root[data-theme="console"] .app .item {
+  font-size: 13.5px;
+}
+:root[data-theme="console"] :is(.chbadge, .ch) {
+  height: 18px;
+  font-size: 12.5px;
+  color: var(--text-1);
+  background: rgba(0, 0, 0, 0.2);
+  border-color: transparent;
+  box-shadow: none;
+}
+:root[data-theme="console"] .display {
+  border-radius: 3px;
+}
+:root[data-theme="console"] .tick {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+:root[data-theme="console"] .tick i {
+  background: currentColor;
+}
+:root[data-theme="console"] .track {
+  width: 6px;
+  background: #0a0c0d;
+  box-shadow: 1px 0 0 rgba(255, 255, 255, 0.18);
+}
+:root[data-theme="console"] .fader .handle {
+  left: 5px;
+  width: 24px;
+  height: 28px;
+  margin-top: -7px;
+  border: 0;
+  border-radius: 3px;
+  background: linear-gradient(#4a4e50, #1c1f20 30%, #0c0d0e 46%, #fff 46%, #fff 54%, #0c0d0e 54%, #1d2022 72%, #45494b);
+  box-shadow: 0 4px 5px rgba(0, 0, 0, 0.5);
+}
+:root[data-theme="console"] .busgroup .fader .handle {
+  background: linear-gradient(#cf5a4d, #a8332a 30%, #8c241c 46%, #fff 46%, #fff 54%, #8c241c 54%, #a8332a 72%, #d9695c);
+}
+:root[data-theme="console"] .fader .handle::after {
+  display: none;
+}
+:root[data-theme="console"] .readout {
+  font-size: 14px;
+  font-weight: 600;
+}
+:root[data-theme="console"] .app .kcap {
+  fill: #37679b;
+  stroke: #16191b;
+  stroke-width: 5;
+  stroke-dasharray: 1.9 0.6;
+}
+:root[data-theme="console"] .strip .knobs > .knob:first-child .kcap {
+  fill: #b23c31;
+}
+:root[data-theme="console"] .busgroup .knobs > .knob:first-child .kcap {
+  fill: #9aa1a1;
+}
+:root[data-theme="console"] .app .kptr {
+  stroke: #fff;
+}
+:root[data-theme="console"] .app .ktrack {
+  stroke: #c0c8ca;
+  stroke-width: 1.5;
+  stroke-dasharray: 1 4.65;
+}
+:root[data-theme="console"] .app .kval {
+  stroke-width: 1.5;
+}
+:root[data-theme="console"] .app .knob.off .kval {
+  stroke: none;
+}
+:root[data-theme="console"] .app .lbl {
+  font-size: 12px;
+  font-weight: 600;
+}
+:root[data-theme="console"] .rack :is(.pbtn, .limbtn, .rbtn, .msbtn),
+:root[data-theme="console"] .topbar :is(.toggle, .chip) {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #24272a;
+  background: linear-gradient(#d5d2c5, #aeaca0);
+  border-color: #23282b;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+:root[data-theme="console"] .topbar .chip svg {
+  color: inherit;
+}
+:root[data-theme="console"] .rack :is(.pbtn, .limbtn, .rbtn, .msbtn):hover,
+:root[data-theme="console"] .topbar :is(.toggle, .chip):hover {
+  background: linear-gradient(#e6e3d7, #c2c0b4);
+}
+:root[data-theme="console"] .rack :is(.pbtn, .limbtn, .rbtn, .msbtn).active,
+:root[data-theme="console"] .topbar .toggle.active {
+  color: #2c1a00;
+  background: radial-gradient(#ffe9ac, #ffb83c);
+  border-color: #c77f12;
+  box-shadow: 0 0 6px rgba(255, 184, 60, 0.55);
+}
+:root[data-theme="console"] .rack .row + .row .rbtn.active {
+  color: #0c2606;
+  background: radial-gradient(#dcffd2, #79d868);
+  border-color: #4a9a3b;
+  box-shadow: 0 0 6px rgba(121, 216, 104, 0.5);
+}
+:root[data-theme="console"] .rack .msbtn.m.active {
+  color: #2a0400;
+  background: radial-gradient(#ffb6a5, #f0503b);
+  border-color: #9e2415;
+  box-shadow: 0 0 6px rgba(240, 80, 59, 0.65);
+}
+:root[data-theme="console"] .pad {
+  height: 42px;
+  background: #1b2125;
+}
+:root[data-theme="console"] .pad .dot {
+  border: 0;
+  background: radial-gradient(circle at 35% 30%, #fff, #b9bcbc 60%, #6b7072);
+}
+:root[data-theme="console"] .wrap > .lbl {
+  display: none;
+}
+:root[data-theme="console"] .banner :is(.text, .btn) {
+  font-size: 13.5px;
+}

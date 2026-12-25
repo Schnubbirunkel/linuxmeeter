@@ -222,6 +222,17 @@ impl Rig {
         accum
     }
 
+    /// Like `tap`, with the band filters of the spectrum display running.
+    fn tap_spectrum(&mut self, key: &str, target: &str) -> Arc<MeterAccum> {
+        let on = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let tap = MeterTap::with_spectrum(self.core.clone(), key, on).expect("meter tap");
+        let accum = tap.accum.clone();
+        let node_name = tap.node_name.clone();
+        self.taps.push(tap);
+        self.route(target, &node_name, true);
+        accum
+    }
+
     fn tone(&mut self, name: &str, freq: f32, amplitude: f32) {
         self.tones.push(Tone::new(self.core.clone(), name, freq, amplitude));
     }
@@ -546,6 +557,23 @@ fn tone_travels_the_full_chain_at_the_expected_level() {
         "bus peak {bus_peak} dBFS, expected about -6; the routing matrix or limiter changed the level"
     );
     assert!((bus_rms - -9.03).abs() < 1.5, "bus rms {bus_rms} dBFS, expected about -9");
+}
+
+/// The spectrum must show the audio that is there: a 1 kHz tone peaks in the
+/// 1.25 kHz band and barely reaches the ones at the ends.
+#[test]
+#[ignore = "requires a PipeWire daemon; run with `make test-audio`"]
+fn spectrum_shows_the_tone_in_its_band() {
+    let (mut rig, _strip_meter, _bus_meter, s, _b) = full_chain(0.5);
+    let accum = rig.tap_spectrum("test-spectrum", &s.out_node());
+    rig.settle(400);
+    accum.drain_bands();
+    rig.settle(400);
+    let bands = accum.drain_bands();
+    let loudest = (0..bands.len()).max_by_key(|&i| bands[i]).unwrap();
+    assert_eq!(lm_protocol::SPECTRUM_BANDS[loudest], 1250.0, "{bands:?}");
+    assert!((-14..=-8).contains(&bands[loudest]), "tone at -9 dBFS RMS, got {bands:?}");
+    assert!(bands[0] < -35 && bands[10] < -35, "{bands:?}");
 }
 
 /// Volume is applied as a Props pod carrying *linear* gain. If `db_to_linear`

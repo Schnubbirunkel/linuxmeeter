@@ -6,6 +6,7 @@
   import KeyCapture from "./KeyCapture.svelte";
   import UpdateSection from "./UpdateSection.svelte";
   import RemoteSection from "./RemoteSection.svelte";
+  import ThemeSection from "./ThemeSection.svelte";
   import ClockSection from "./ClockSection.svelte";
 
   let notifications = $state(true);
@@ -120,6 +121,8 @@
         micTone = await ipc.getMicTone();
         restores++;
         ui.channelSelectors = await ipc.getChannelSelectors();
+        await ui.loadTheme();
+        await ipc.setTheme(ui.theme); // tells the engine too
       }
     } catch (e) {
       backupMsg = { text: String(e), error: true };
@@ -145,6 +148,10 @@
         <svg width="11" height="11" viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.25" /></svg>
       </button>
     </header>
+
+    <ThemeSection />
+
+    <div class="sep"></div>
 
     <div class="setting">
       <div>

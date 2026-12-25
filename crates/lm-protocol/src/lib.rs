@@ -409,7 +409,18 @@ pub struct MeterFrame {
     /// Each bus's mix before gain and limiter (limiter gain-reduction display).
     #[serde(default)]
     pub buses_pre: Vec<[f32; 4]>,
+    /// Spectrum per strip / bus: RMS in whole dBFS for each of
+    /// [`SPECTRUM_BANDS`]. Empty unless `SetSpectrum` is on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strip_bands: Vec<[i8; SPECTRUM_BANDS.len()]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bus_bands: Vec<[i8; SPECTRUM_BANDS.len()]>,
 }
+
+/// Centre frequencies (Hz) of the spectrum display's bands.
+pub const SPECTRUM_BANDS: [f32; 11] = [
+    40.0, 80.0, 160.0, 315.0, 630.0, 1250.0, 2500.0, 4000.0, 6300.0, 10000.0, 16000.0,
+];
 
 /// A strip or a bus, as sent by the frontend: `{"strip": 3}` or `{"bus": "A1"}`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -488,6 +499,11 @@ pub enum EngineCommand {
     /// in the webview, so a mixer sitting in the tray stops paying for meters
     /// nobody can see. Audio is unaffected either way.
     SetMetersEnabled {
+        on: bool,
+    },
+    /// Measure a spectrum per strip and bus (`MeterFrame::strip_bands`). Only
+    /// the theme that shows one asks for it; off, the filters do not run.
+    SetSpectrum {
         on: bool,
     },
     /// Rename a strip or bus. The label is also the `node.description` other
@@ -846,6 +862,8 @@ mod tests {
             buses: vec![[0.0; 4]],
             strips_pre: vec![[-3.0; 4]],
             buses_pre: vec![],
+            strip_bands: vec![[-20; SPECTRUM_BANDS.len()]],
+            bus_bands: vec![],
         };
         let back: MeterFrame = serde_json::from_str(&serde_json::to_string(&f).unwrap()).unwrap();
         assert_eq!(back, f);
@@ -870,6 +888,7 @@ mod tests {
             },
             EngineCommand::SetDefaultOutput { on: true },
             EngineCommand::SetMetersEnabled { on: false },
+            EngineCommand::SetSpectrum { on: true },
             EngineCommand::Rename {
                 target: Target::Bus { bus: BusId::B1 },
                 label: "Discord".into(),

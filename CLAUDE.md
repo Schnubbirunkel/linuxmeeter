@@ -216,6 +216,22 @@ Gain commands intentionally emit no `State` event from the engine for the same r
 `src/lib/types.ts` mirrors `lm-protocol` (serde renames to camelCase at the boundary).
 **Change both together** — nothing checks this for you.
 
+### Themes
+
+`ui.theme` (Settings → Theme, `theme` in `app.toml`, `get_theme`/`set_theme`; localStorage only
+avoids a flash at start) sets `<html data-theme>`. `src/styles/themes.css` sets the tokens per
+theme, which is all that panels, menus and banners need, then dresses `.app`/`.rack`;
+`src/lib/themes.ts` has what is drawn on canvases. A theme switch rebuilds `StripRack` (`{#key}`),
+because meters read colours and sizes once. Keep themes cheap:
+
+- everything that moves belongs to the meter loop: `registerRenderer` (several per key) or, for
+  decoration, `registerScene(draw, everyMs)`, which runs only while the loop does and returns
+  true only while it still needs it. No infinite CSS animations, no layer or filter over the rack.
+- segmented meters copy pre-painted lit/unlit columns; do not draw segments per frame.
+- the spectrum ("silver") is real: `SetSpectrum` switches band-pass filters on in the strip/bus
+  output taps (`meter.rs` `BandBank`, `SPECTRUM_BANDS`) and `MeterFrame.strip_bands`/`bus_bands`.
+  `set_theme` turns them off for every other theme. VU needles ("console") only need the RMS.
+
 ### EQ band layout
 
 The strip EQ is LSP `para_equalizer_x16_stereo`. `EqParams.bands` are the EQ panel's

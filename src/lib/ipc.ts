@@ -82,6 +82,9 @@ export interface Ipc {
   /** Warning tone when the microphones are muted / go live. */
   getMicTone(): Promise<boolean>;
   setMicTone(on: boolean): Promise<void>;
+  /** Look of the window (lib/themes.ts); unknown ids fall back to "standard". */
+  getTheme(): Promise<string>;
+  setTheme(theme: string): Promise<void>;
   /** Show the channel selectors / Mono/Stereo/Error badges in strip headers. */
   getChannelSelectors(): Promise<boolean>;
   setChannelSelectors(on: boolean): Promise<void>;
@@ -176,6 +179,8 @@ function tauriIpc(): Ipc {
     getNotifications: () => invoke("get_notifications"),
     getMicTone: () => invoke("get_mic_tone"),
     setMicTone: (on) => invoke("set_mic_tone", { on }),
+    getTheme: () => invoke("get_theme"),
+    setTheme: (theme) => invoke("set_theme", { theme }),
     getChannelSelectors: () => invoke("get_channel_selectors"),
     setChannelSelectors: (on) => invoke("set_channel_selectors", { on }),
     setVolumeDevice: (node) => invoke("set_volume_device", { node }),

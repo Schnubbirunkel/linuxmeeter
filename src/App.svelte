@@ -14,6 +14,7 @@
 
   onMount(() => {
     void mixer.init();
+    void ui.loadTheme();
     void ipc.getChannelSelectors().then((on) => (ui.channelSelectors = on));
     return update.init();
   });
@@ -28,7 +29,10 @@
   <UpdateBanner />
   <ClockBanner />
   {#if mixer.ready}
-    <StripRack />
+    <!-- Meters read their colours and sizes once, so a new theme rebuilds them. -->
+    {#key ui.theme}
+      <StripRack />
+    {/key}
   {:else}
     <main class="loading">connecting…</main>
   {/if}

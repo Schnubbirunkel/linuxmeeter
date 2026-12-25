@@ -31,6 +31,11 @@ export interface MeterState {
   hold: [number, number];
   holdAt: [number, number];
   clip: boolean;
+  /** VU needle deflection, 0..1 (+3 VU). Only moves while `setVu(true)`. */
+  vu: number;
+  /** Spectrum: latest target and displayed level per band, dBFS. Empty without one. */
+  bandTargets: number[];
+  bands: number[];
   /** Display values moved since this meter was last drawn. */
   dirty: boolean;
 }
@@ -57,13 +62,54 @@ function newMeterState(): MeterState {
     hold: [SILENT, SILENT],
     holdAt: [0, 0],
     clip: false,
+    vu: 0,
+    bandTargets: [],
+    bands: [],
     // A fresh canvas is blank, so the first tick must paint it.
     dirty: true,
   };
 }
 
 const states = new Map<MeterKey, MeterState>();
-const renderers = new Map<MeterKey, () => void>();
+const renderers = new Map<MeterKey, Set<() => void>>();
+
+/** Decoration driven by the meter loop (glow, level trace): it runs only while
+ *  the loop does, at its own slower rate, and returns true while it still
+ *  needs the loop to go on. */
+interface Scene {
+  draw: (now: number) => boolean;
+  everyMs: number;
+  last: number;
+  busy: boolean;
+}
+const scenes = new Set<Scene>();
+
+export function registerScene(draw: (now: number) => boolean, everyMs: number): () => void {
+  const scene: Scene = { draw, everyMs, last: performance.now(), busy: false };
+  scenes.add(scene);
+  scene.busy = draw(scene.last);
+  startLoop();
+  return () => scenes.delete(scene);
+}
+
+/** Needles cost extra repaints, so they move only for the theme that shows them. */
+let vuOn = false;
+export function setVu(on: boolean): void {
+  vuOn = on;
+}
+
+/** 0 VU sits at this RMS level. */
+export const VU_REF_DB = -14;
+/** Deflection is linear in voltage, with +3 VU at full scale. */
+export function vuDeflection(rmsDb: number): number {
+  return Math.min(1, Math.pow(10, (rmsDb - VU_REF_DB - 3) / 20));
+}
+
+/** The spectrum display has ten rows over 50 dB: finer changes are invisible. */
+export const BAND_ROWS = 10;
+export function bandRow(db: number): number {
+  return Math.max(0, Math.min(BAND_ROWS, Math.ceil((db + 60) / 5)));
+}
 
 export function getMeter(key: MeterKey): MeterState {
   let s = states.get(key);
@@ -124,9 +170,23 @@ export function ingestFrame(frame: MeterFrame, stripIds: number[], busIds: strin
     if (id === undefined) return;
     if (applyTargets(getMeter(`bp:${id}` as MeterKey), values)) moved = true;
   });
+  frame.stripBands?.forEach((values, i) => {
+    const id = stripIds[i];
+    if (id !== undefined) moved = applyBands(getMeter(`s:${id}`), values) || moved;
+  });
+  frame.busBands?.forEach((values, i) => {
+    const id = busIds[i];
+    if (id !== undefined) moved = applyBands(getMeter(`b:${id}` as MeterKey), values) || moved;
+  });
   // Targets that did not move cannot make the display move, so a steady or
   // silent signal leaves a stopped loop stopped.
   if (moved) startLoop();
+}
+
+function applyBands(s: MeterState, v: number[]): boolean {
+  const moved = v.some((db, i) => bandRow(db) !== bandRow(s.bandTargets[i] ?? SILENT));
+  s.bandTargets = v;
+  return moved;
 }
 
 /** Returns whether any target moved enough to be worth animating towards. */
@@ -151,10 +211,14 @@ function applyTargets(s: MeterState, v: number[]): boolean {
 
 /** Canvas components register their draw callback; one shared rAF loop runs them. */
 export function registerRenderer(key: MeterKey, draw: () => void): () => void {
-  renderers.set(key, draw);
+  const set = renderers.get(key) ?? new Set();
+  renderers.set(key, set.add(draw));
   getMeter(key).dirty = true;
   startLoop();
-  return () => renderers.delete(key);
+  return () => {
+    set.delete(draw);
+    if (set.size === 0 && renderers.get(key) === set) renderers.delete(key);
+  };
 }
 
 let running = false;
@@ -213,6 +277,30 @@ export function advance(s: MeterState, dt: number, now: number): boolean {
   return moved;
 }
 
+/** Advance needle and spectrum. Returns whether they are still on their way —
+ *  not the same as visible: a band falls for several frames before it loses a
+ *  row, and only that is worth a repaint. */
+export function advanceDisplay(s: MeterState, dt: number, vu = vuOn): boolean {
+  let busy = false;
+  if (vu) {
+    // A real VU meter takes ~300 ms to swing, both ways.
+    const gap = vuDeflection((s.targetRms[0] + s.targetRms[1]) / 2) - s.vu;
+    if (Math.abs(gap) >= 0.004) {
+      s.vu += gap * Math.min(1, dt * 8);
+      s.dirty = busy = true;
+    }
+  }
+  s.bandTargets.forEach((target, i) => {
+    const cur = s.bands[i] ?? SILENT;
+    const next = target >= cur ? target : Math.max(target, cur - 45 * dt);
+    if (next === cur) return;
+    s.bands[i] = next;
+    if (bandRow(next) !== bandRow(cur)) s.dirty = true;
+    if (bandRow(next) !== bandRow(target)) busy = true;
+  });
+  return busy;
+}
+
 function tick(now: number): void {
   if (renderers.size === 0 || (typeof document !== "undefined" && document.hidden)) {
     running = false;
@@ -227,16 +315,30 @@ function tick(now: number): void {
   const dt = Math.min(0.1, (now - lastTime) / 1000);
   lastTime = now;
 
-  for (const s of states.values()) advance(s, dt, now);
-
   let drew = false;
-  for (const [key, draw] of renderers) {
+  for (const s of states.values()) {
+    advance(s, dt, now);
+    if (advanceDisplay(s, dt)) drew = true;
+  }
+
+  for (const [key, draws] of renderers) {
     const s = states.get(key);
     if (s?.dirty) {
-      draw();
+      for (const draw of draws) draw();
       s.dirty = false;
       drew = true;
     }
+  }
+
+  for (const scene of scenes) {
+    // A scene waiting for its turn must not be cut off by the loop parking.
+    if (now - scene.last < scene.everyMs) {
+      if (scene.busy) drew = true;
+      continue;
+    }
+    scene.last = now;
+    scene.busy = scene.draw(now);
+    if (scene.busy) drew = true;
   }
 
   // Nothing moved and nothing was pending: park until a frame or an

@@ -4,6 +4,7 @@
   import { ui } from "../lib/state/ui.svelte";
   import StripHeader from "./StripHeader.svelte";
   import Meter from "./Meter.svelte";
+  import StripDisplay from "./StripDisplay.svelte";
   import Scale from "./Scale.svelte";
   import Fader from "./Fader.svelte";
   import DbReadout from "./DbReadout.svelte";
@@ -13,9 +14,11 @@
   import ColorPad from "./ColorPad.svelte";
 
   interface Props {
+    /** Colour of this channel (degrees), for the themes that give each its own. */
+    hue: number;
     strip: StripState;
   }
-  let { strip }: Props = $props();
+  let { hue, strip }: Props = $props();
 
   let deviceOptions = $derived(
     strip.kind === "hardware"
@@ -37,7 +40,7 @@
   });
 </script>
 
-<div class="strip" class:offline={!strip.online}>
+<div class="strip" data-meter={`s:${strip.id}`} style:--hue={hue} class:offline={!strip.online}>
   <StripHeader
     label={strip.label}
     deviceValue={strip.hwKey}
@@ -57,8 +60,9 @@
     removeTitle="Remove this strip"
   />
 
+  <StripDisplay key={`s:${strip.id}`} />
   <div class="mf">
-    <Meter key={`s:${strip.id}`} />
+    <Meter key={`s:${strip.id}`} {hue} />
     <Scale />
     <Fader
       value={strip.gainDb}

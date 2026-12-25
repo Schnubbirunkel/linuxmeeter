@@ -8,7 +8,8 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::atomic::AtomicBool;
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use lm_protocol::{
@@ -103,6 +104,8 @@ struct Engine {
     seq: u32,
     /// Whether the 30 Hz drain emits. Off while the window is hidden.
     meters_on: bool,
+    /// Whether the output taps also measure a spectrum (shared with them).
+    spectrum: Arc<AtomicBool>,
     /// Program streams (global ids) that were playing into / recording from
     /// one of our devices when it was reloaded, keyed by that device's
     /// node.name. When the device comes back they are pointed at it again —
@@ -223,6 +226,8 @@ impl Engine {
                 buses: vec![[SILENT_DB; 4]; buses],
                 strips_pre: vec![[SILENT_DB; 4]; strips],
                 buses_pre: vec![[SILENT_DB; 4]; buses],
+                strip_bands: Vec::new(),
+                bus_bands: Vec::new(),
             }));
         }
     }
@@ -370,7 +375,7 @@ impl Engine {
 
         // Meter taps (linked through the same reconciler).
         for strip in &self.app.strips {
-            match MeterTap::new(self.core.clone(), &format!("s{}", strip.id)) {
+            match MeterTap::with_spectrum(self.core.clone(), &format!("s{}", strip.id), self.spectrum.clone()) {
                 Ok(tap) => {
                     self.links
                         .set_route(&strip.out_node(), &tap.node_name.clone(), true);
@@ -380,7 +385,7 @@ impl Engine {
             }
         }
         for b in &self.app.buses {
-            match MeterTap::new(self.core.clone(), &format!("b{:?}", b.id).to_lowercase()) {
+            match MeterTap::with_spectrum(self.core.clone(), &format!("b{:?}", b.id).to_lowercase(), self.spectrum.clone()) {
                 Ok(tap) => {
                     self.links
                         .set_route(&b.tap_node(), &tap.node_name.clone(), true);
@@ -733,13 +738,13 @@ impl Engine {
     // ---- adding and removing strips/buses ------------------------------------
 
     fn strip_tap(&self, id: StripId) -> Option<MeterTap> {
-        MeterTap::new(self.core.clone(), &format!("s{id}"))
+        MeterTap::with_spectrum(self.core.clone(), &format!("s{id}"), self.spectrum.clone())
             .map_err(|e| tracing::warn!("strip tap failed: {e}"))
             .ok()
     }
 
     fn bus_tap(&self, id: BusId) -> Option<MeterTap> {
-        MeterTap::new(self.core.clone(), &format!("b{id:?}").to_lowercase())
+        MeterTap::with_spectrum(self.core.clone(), &format!("b{id:?}").to_lowercase(), self.spectrum.clone())
             .map_err(|e| tracing::warn!("bus tap failed: {e}"))
             .ok()
     }
@@ -1479,6 +1484,9 @@ impl Engine {
                 }
                 self.meters_on = on;
             }
+            EngineCommand::SetSpectrum { on } => {
+                self.spectrum.store(on, std::sync::atomic::Ordering::Relaxed);
+            }
             EngineCommand::Rename { target, label } => {
                 let Some(label) = lm_protocol::clean_label(&label) else {
                     return;
@@ -1685,8 +1693,16 @@ impl Engine {
 
     fn meter_frame(&mut self) -> lm_protocol::MeterFrame {
         self.seq = self.seq.wrapping_add(1);
+        let bands = |taps: &[MeterTap]| -> Vec<_> {
+            if !self.spectrum.load(std::sync::atomic::Ordering::Relaxed) {
+                return Vec::new();
+            }
+            taps.iter().map(|t| t.accum.drain_bands()).collect()
+        };
         lm_protocol::MeterFrame {
             seq: self.seq,
+            strip_bands: bands(&self.strip_taps),
+            bus_bands: bands(&self.bus_taps),
             strips: self.strip_taps.iter().map(|t| t.accum.drain()).collect(),
             buses: self.bus_taps.iter().map(|t| t.accum.drain()).collect(),
             strips_pre: self
@@ -1743,6 +1759,8 @@ struct Carry {
     default_source: Option<String>,
     pcm_seen: HashMap<String, u32>,
     meters_on: bool,
+    /// Whether the output taps also measure a spectrum (shared with them).
+    spectrum: Arc<AtomicBool>,
     /// See `Engine::restore`.
     restore: HashMap<StreamKey, String>,
 }
@@ -1813,6 +1831,7 @@ fn run(
         default_source: None,
         pcm_seen: HashMap::new(),
         meters_on: true,
+        spectrum: Arc::default(),
         restore: HashMap::new(),
     };
     let mut reported = false;
@@ -1874,6 +1893,7 @@ fn session(
         dirty: false,
         seq: 0,
         meters_on: carry.meters_on,
+        spectrum: carry.spectrum.clone(),
         pending_retarget: HashMap::new(),
         bus_outputs: HashMap::new(),
         pcm_seen: carry.pcm_seen.clone(),

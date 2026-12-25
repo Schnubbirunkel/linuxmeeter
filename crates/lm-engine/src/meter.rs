@@ -6,10 +6,11 @@
 //! cooperation. The process callback accumulates peak + sum-of-squares into
 //! atomics; a 30 Hz timer drains every tap into one batched frame.
 
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use libspa::pod::Pod;
+use lm_protocol::SPECTRUM_BANDS;
 use pipewire::core::CoreRc;
 use pipewire::properties::properties;
 use pipewire::stream::{StreamFlags, StreamListener, StreamRc};
@@ -24,7 +25,12 @@ pub struct MeterAccum {
     /// Sum of squares per channel, f64 bits (f64 loses no precision at meter timescales).
     sum_sq: [AtomicU64; 2],
     samples: [AtomicU64; 2],
+    /// Sum of squares per spectrum band (f64 bits), and the samples behind it.
+    band_sq: [AtomicU64; N_BANDS],
+    band_samples: AtomicU64,
 }
+
+const N_BANDS: usize = SPECTRUM_BANDS.len();
 
 impl MeterAccum {
     fn accumulate(&self, ch: usize, peak: f32, sum_sq: f64, n: u64) {
@@ -36,6 +42,27 @@ impl MeterAccum {
             Some((f64::from_bits(cur) + sum_sq).to_bits())
         });
         self.samples[ch].fetch_add(n, Ordering::Relaxed);
+    }
+
+    fn accumulate_bands(&self, sum_sq: &[f64; N_BANDS], n: u64) {
+        for (acc, add) in self.band_sq.iter().zip(sum_sq) {
+            let _ = acc.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
+                Some((f64::from_bits(cur) + add).to_bits())
+            });
+        }
+        self.band_samples.fetch_add(n, Ordering::Relaxed);
+    }
+
+    /// Read-and-reset the spectrum: RMS per band in whole dBFS.
+    pub fn drain_bands(&self) -> [i8; N_BANDS] {
+        let n = self.band_samples.swap(0, Ordering::Relaxed);
+        std::array::from_fn(|i| {
+            let sum_sq = f64::from_bits(self.band_sq[i].swap(0, Ordering::Relaxed));
+            if n == 0 {
+                return SILENT_DB as i8;
+            }
+            amp_to_db((sum_sq / n as f64).sqrt() as f32).round().min(0.0) as i8
+        })
     }
 
     /// Read-and-reset; returns [peak_l, peak_r, rms_l, rms_r] in dBFS.
@@ -60,19 +87,89 @@ fn amp_to_db(a: f32) -> f32 {
     }
 }
 
+/// One band-pass (RBJ cookbook, 0 dB at the centre) per spectrum band, fed
+/// with the mono sum.
+struct BandBank {
+    rate: u32,
+    /// b0, a1, a2 (b1 = 0, b2 = -b0), normalized. None above the usable range.
+    coef: [Option<[f32; 3]>; N_BANDS],
+    /// x[n-1], x[n-2] are shared; y[n-1], y[n-2] per band.
+    x: [f32; 2],
+    y: [[f32; 2]; N_BANDS],
+}
+
+impl BandBank {
+    const Q: f32 = 1.6;
+
+    fn new(rate: u32) -> Self {
+        let coef = SPECTRUM_BANDS.map(|f| {
+            (f < rate as f32 * 0.45).then(|| {
+                let w = 2.0 * std::f32::consts::PI * f / rate as f32;
+                let alpha = w.sin() / (2.0 * Self::Q);
+                let a0 = 1.0 + alpha;
+                [alpha / a0, -2.0 * w.cos() / a0, (1.0 - alpha) / a0]
+            })
+        });
+        Self { rate, coef, x: [0.0; 2], y: [[0.0; 2]; N_BANDS] }
+    }
+
+    /// Filter interleaved samples; returns the energy per band and the frame count.
+    fn run(&mut self, floats: &[f32], n_ch: usize) -> ([f64; N_BANDS], u64) {
+        let mut sum = [0f32; N_BANDS];
+        let mut n = 0u64;
+        for frame in floats.chunks_exact(n_ch) {
+            let x = if n_ch > 1 { (frame[0] + frame[1]) * 0.5 } else { frame[0] };
+            // One NaN would otherwise stay in the filters forever.
+            let x = if x.is_finite() { x } else { 0.0 };
+            let dx = x - self.x[1];
+            for ((c, y), sum) in self.coef.iter().zip(&mut self.y).zip(&mut sum) {
+                let Some([b0, a1, a2]) = c else { continue };
+                let out = b0 * dx - a1 * y[0] - a2 * y[1];
+                *y = [out, y[0]];
+                *sum += out * out;
+            }
+            self.x = [x, self.x[0]];
+            n += 1;
+        }
+        // Decaying filters end in denormals, which are slow to compute with.
+        for y in self.y.iter_mut().flatten() {
+            if y.abs() < 1e-15 {
+                *y = 0.0;
+            }
+        }
+        (sum.map(f64::from), n)
+    }
+}
+
+/// What the process callback knows about its stream.
+struct TapState {
+    channels: u32,
+    rate: u32,
+    bank: BandBank,
+}
+
 /// A capture tap on one node's output. Link it with
 /// `LinkManager::set_route(<target node>, "<tap node name>", true)`.
 pub struct MeterTap {
     pub node_name: String,
     pub accum: Arc<MeterAccum>,
     _stream: StreamRc,
-    _listener: StreamListener<u32>,
+    _listener: StreamListener<TapState>,
 }
 
 impl MeterTap {
     /// `key` names the tap node `lm.meter.<key>`; link its input to any output
     /// ports via the routing matrix.
     pub fn new(core: CoreRc, key: &str) -> Result<Self, pipewire::Error> {
+        Self::with_spectrum(core, key, Arc::default())
+    }
+
+    /// Like [`Self::new`]; also measures the spectrum while `spectrum` is set.
+    pub fn with_spectrum(
+        core: CoreRc,
+        key: &str,
+        spectrum: Arc<AtomicBool>,
+    ) -> Result<Self, pipewire::Error> {
         let node_name = format!("lm.meter.{key}");
         let props = properties! {
             *pipewire::keys::MEDIA_TYPE => "Audio",
@@ -86,22 +183,26 @@ impl MeterTap {
         let accum = Arc::new(MeterAccum::default());
 
         let accum_cb = accum.clone();
-        // user data = channel count learned from the negotiated format.
+        // Channel count and rate are learned from the negotiated format.
+        let tap_state = TapState { channels: 2, rate: 48_000, bank: BandBank::new(48_000) };
         let listener = stream
-            .add_local_listener_with_user_data::<u32>(2)
-            .param_changed(|_, channels, id, param| {
+            .add_local_listener_with_user_data(tap_state)
+            .param_changed(|_, st, id, param| {
                 let Some(param) = param else { return };
                 if id != libspa::param::ParamType::Format.as_raw() {
                     return;
                 }
                 let mut info = libspa::param::audio::AudioInfoRaw::new();
                 if info.parse(param).is_ok() && info.channels() > 0 {
-                    *channels = info.channels();
+                    st.channels = info.channels();
+                    if info.rate() > 0 {
+                        st.rate = info.rate();
+                    }
                 }
             })
-            .process(move |stream, channels| {
+            .process(move |stream, st| {
                 while let Some(mut buffer) = stream.dequeue_buffer() {
-                    let n_ch = (*channels).max(1) as usize;
+                    let n_ch = st.channels.max(1) as usize;
                     let datas = buffer.datas_mut();
                     let Some(data) = datas.first_mut() else { continue };
                     let n_bytes = data.chunk().size() as usize;
@@ -120,6 +221,13 @@ impl MeterTap {
                             i += n_ch;
                         }
                         accum_cb.accumulate(ch, peak, sum_sq, n);
+                    }
+                    if spectrum.load(Ordering::Relaxed) {
+                        if st.bank.rate != st.rate {
+                            st.bank = BandBank::new(st.rate);
+                        }
+                        let (sum_sq, n) = st.bank.run(floats, n_ch);
+                        accum_cb.accumulate_bands(&sum_sq, n);
                     }
                 }
             })
@@ -236,6 +344,39 @@ mod tests {
         let [peak, _, rms, _] = accum.drain();
         assert!((peak - -6.02).abs() < 0.1, "peak {peak}");
         assert!((rms - -9.03).abs() < 0.1, "rms {rms}");
+    }
+
+    /// Each band's centre frequency must light that band most, at the level
+    /// the meter shows (a sine's RMS), whatever the sample rate.
+    #[test]
+    fn spectrum_puts_a_sine_in_its_band() {
+        for rate in [44_100u32, 48_000, 96_000] {
+            for (i, f) in SPECTRUM_BANDS.iter().enumerate() {
+                let stereo: Vec<f32> = (0..rate)
+                    .flat_map(|n| {
+                        let s = 0.5 * (2.0 * std::f32::consts::PI * f * n as f32 / rate as f32).sin();
+                        [s, s]
+                    })
+                    .collect();
+                let (sum, n) = BandBank::new(rate).run(&stereo, 2);
+                let accum = MeterAccum::default();
+                accum.accumulate_bands(&sum, n);
+                let bands = accum.drain_bands();
+                let loudest = (0..N_BANDS).max_by_key(|b| bands[*b]).unwrap();
+                assert_eq!(loudest, i, "{f} Hz at {rate}: {bands:?}");
+                assert!((bands[i] + 9).abs() <= 1, "{f} Hz at {rate}: {bands:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn spectrum_is_silent_without_samples_and_survives_nan() {
+        let accum = MeterAccum::default();
+        assert_eq!(accum.drain_bands(), [SILENT_DB as i8; N_BANDS]);
+        let mut bank = BandBank::new(48_000);
+        bank.run(&[f32::NAN, 0.0, 1.0, 1.0], 2);
+        let (sum, _) = bank.run(&[0.0; 64], 2);
+        assert!(sum.iter().all(|s| s.is_finite()));
     }
 
     #[test]

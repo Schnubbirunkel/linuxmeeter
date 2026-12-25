@@ -17,6 +17,9 @@ pub struct Settings {
     /// Show the per-side channel selectors and Mono/Stereo/Error badges in the strip headers.
     #[serde(default = "yes")]
     pub channel_selectors: bool,
+    /// Look of the window, one of the frontend's theme ids (`src/lib/themes.ts`).
+    #[serde(default = "standard")]
+    pub theme: String,
     /// Update channel: "stable" (releases) or "edge" (every push to main).
     #[serde(default = "stable")]
     pub update_channel: crate::updater::Channel,
@@ -40,6 +43,10 @@ fn yes() -> bool {
     true
 }
 
+fn standard() -> String {
+    "standard".into()
+}
+
 fn remote_port() -> u16 {
     crate::remote::DEFAULT_PORT
 }
@@ -54,6 +61,7 @@ impl Default for Settings {
             notifications: true,
             mic_tone: true,
             channel_selectors: true,
+            theme: standard(),
             update_channel: crate::updater::Channel::Stable,
             remote_enabled: false,
             remote_port: crate::remote::DEFAULT_PORT,

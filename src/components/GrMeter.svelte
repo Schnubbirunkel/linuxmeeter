@@ -37,7 +37,7 @@
     canvas.height = H * dpr;
     const ctx = canvas.getContext("2d")!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const css = getComputedStyle(document.documentElement);
+    const css = getComputedStyle(canvas);
     const col = (n: string) => css.getPropertyValue(n).trim();
     const c = { trough: col("--bg-0"), bar: col("--accent"), hot: col("--meter-red"), text: col("--text-2"), dim: col("--text-3") };
     const mono = col("--mono") || "monospace";
