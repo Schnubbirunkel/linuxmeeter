@@ -7,6 +7,7 @@ mod notify;
 mod remote;
 mod settings;
 mod shortcuts;
+mod update_watch;
 mod updater;
 mod volkeys;
 
@@ -28,6 +29,7 @@ struct AppData {
     shortcuts: Arc<OnceLock<Arc<shortcuts::Shortcuts>>>,
     remote: Arc<remote::Remote>,
     clock: Arc<OnceLock<Arc<clock::Clock>>>,
+    updates: Arc<OnceLock<Arc<update_watch::UpdateWatch>>>,
 }
 
 // ---- clock helper ------------------------------------------------------------------
@@ -473,9 +475,30 @@ fn delete_profile(data: tauri::State<AppData>, name: String) -> Result<(), Strin
 
 /// Check for an update on `channel` (saved as the chosen channel).
 #[tauri::command]
-async fn check_update(channel: updater::Channel) -> Result<updater::UpdateInfo, String> {
+async fn check_update(
+    data: tauri::State<'_, AppData>,
+    channel: updater::Channel,
+) -> Result<updater::UpdateInfo, String> {
     settings::update(|s| s.update_channel = channel)?;
-    updater::check(channel).await
+    let info = updater::check(channel).await?;
+    // The banner follows what the settings panel just found.
+    if let Some(u) = data.updates.get() {
+        u.publish(info.clone());
+    }
+    Ok(info)
+}
+
+/// The update to offer in the window, found by the background check.
+#[tauri::command]
+fn get_update_offer(data: tauri::State<AppData>) -> Option<updater::UpdateInfo> {
+    data.updates.get().and_then(|u| u.offer())
+}
+
+#[tauri::command]
+fn dismiss_update(data: tauri::State<AppData>) {
+    if let Some(u) = data.updates.get() {
+        u.dismiss();
+    }
 }
 
 /// Version and commit of this build, e.g. ("0.4.1.r312", "4cc88db…").
@@ -1029,6 +1052,7 @@ fn main() {
     let shortcut_cell: Arc<OnceLock<Arc<shortcuts::Shortcuts>>> = Arc::new(OnceLock::new());
     let exit_shortcuts = shortcut_cell.clone();
     let clock_cell: Arc<OnceLock<Arc<clock::Clock>>> = Arc::new(OnceLock::new());
+    let updates_cell: Arc<OnceLock<Arc<update_watch::UpdateWatch>>> = Arc::new(OnceLock::new());
     let volkeys_cell: Arc<OnceLock<Arc<volkeys::VolumeKeys>>> = Arc::new(OnceLock::new());
     let exit_volkeys = volkeys_cell.clone();
     let remote = {
@@ -1054,6 +1078,7 @@ fn main() {
             shortcuts: shortcut_cell.clone(),
             remote: remote.clone(),
             clock: clock_cell.clone(),
+            updates: updates_cell.clone(),
         })
         .invoke_handler(tauri::generate_handler![
             get_state,
@@ -1090,6 +1115,8 @@ fn main() {
             get_channel_selectors,
             set_channel_selectors,
             check_update,
+            get_update_offer,
+            dismiss_update,
             get_update_channel,
             get_build_info,
             open_release_page,
@@ -1276,6 +1303,26 @@ fn main() {
                     value: None,
                     timeout_ms: 10_000,
                 });
+            }));
+
+            // Updates: a banner in the window, a notification while it is hidden.
+            let update_handle = app.handle().clone();
+            let update_notifier = notifier.clone();
+            let _ = updates_cell.set(update_watch::UpdateWatch::start(move |offer, new| {
+                let _ = update_handle.emit("update_offer", &offer);
+                let hidden = update_handle
+                    .get_webview_window("main")
+                    .is_some_and(|w| !w.is_visible().unwrap_or(true));
+                if let Some(o) = offer.filter(|_| new && hidden) {
+                    update_notifier.send(notify::Note {
+                        key: "update".into(),
+                        summary: format!("linuxmeeter {} is available", o.latest),
+                        body: "Open linuxmeeter to install it.".into(),
+                        icon: "system-software-update",
+                        value: None,
+                        timeout_ms: 10_000,
+                    });
+                }
             }));
             app.manage(ctl);
 

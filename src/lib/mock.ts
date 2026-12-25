@@ -5,7 +5,7 @@
  * design iteration feels like the real app.
  */
 import type { AppState, BusId, MeterFrame, StripState } from "./types";
-import type { ClockProblem, Ipc, Target } from "./ipc";
+import type { ClockProblem, Ipc, Target, UpdateChannel, UpdateInfo } from "./ipc";
 import { powerSum } from "./utils/db";
 import { BUS_IDS, isHardwareBus } from "./types";
 
@@ -108,6 +108,19 @@ let mockNotifications = true;
 let mockMicTone = true;
 let mockChannelSelectors = true;
 let mockChannel: "stable" | "edge" = "stable";
+let mockUpdateDismissed = false;
+function mockUpdate(channel: UpdateChannel): UpdateInfo {
+  return {
+    channel,
+    platform: "arch",
+    currentVersion: "0.4.1.r60",
+    currentSha: "4cc88db95a37bcc53fb88e3edf709bb539fa5e9f",
+    available: true,
+    latest: channel === "edge" ? "0.4.1.r63 (9f3c2aa)" : "0.5.0",
+    releaseUrl: "https://github.com/Schnubbirunkel/linuxmeeter/releases",
+    asset: { name: "linuxmeeter.pkg.tar.zst", url: "", digest: null },
+  };
+}
 const updateSubs = new Set<(text: string) => void>();
 let mockRemoteOn = false;
 let mockLeaders: string[] = [];
@@ -365,22 +378,13 @@ export const mockIpc: Ipc = {
   getUpdateChannel: () => Promise.resolve(mockChannel),
   checkUpdate: (channel) => {
     mockChannel = channel;
-    return new Promise((r) =>
-      setTimeout(
-        () =>
-          r({
-            channel,
-            platform: "arch",
-            currentVersion: "0.4.1.r60",
-            currentSha: "4cc88db95a37bcc53fb88e3edf709bb539fa5e9f",
-            available: true,
-            latest: channel === "edge" ? "0.4.1.r63 (9f3c2aa)" : "0.5.0",
-            releaseUrl: "https://github.com/Schnubbirunkel/linuxmeeter/releases",
-            asset: { name: "linuxmeeter.pkg.tar.zst", url: "", digest: null },
-          }),
-        400,
-      ),
-    );
+    return new Promise((r) => setTimeout(() => r(mockUpdate(channel)), 600));
+  },
+  getUpdateOffer: () => Promise.resolve(mockUpdateDismissed ? null : mockUpdate(mockChannel)),
+  onUpdateOffer: () => () => {},
+  dismissUpdate: () => {
+    mockUpdateDismissed = true;
+    return Promise.resolve();
   },
   installUpdate: () => {
     for (const [ms, text] of [[0, "Downloading…"], [800, "Installing… (enter your password)"]] as const)

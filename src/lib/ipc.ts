@@ -113,6 +113,11 @@ export interface Ipc {
   /** Download, install (password prompt), restart. Resolves only on failure paths. */
   installUpdate(platform: UpdateInfo["platform"], asset: UpdateAsset): Promise<void>;
   onUpdateProgress(cb: (text: string) => void): () => void;
+  /** The update the background check found (null: none, or put off with dismissUpdate). */
+  getUpdateOffer(): Promise<UpdateInfo | null>;
+  onUpdateOffer(cb: (offer: UpdateInfo | null) => void): () => void;
+  /** Hide the offered version until the next start or a newer version. */
+  dismissUpdate(): Promise<void>;
   openReleasePage(url: string): Promise<void>;
   /** Clock helper: devices dropping out because they follow another clock. */
   getClock(): Promise<ClockInfo | null>;
@@ -196,6 +201,12 @@ function tauriIpc(): Ipc {
       const un = event.then((e) => e.listen<string>("update_progress", (ev) => cb(ev.payload)));
       return () => void un.then((f) => f());
     },
+    getUpdateOffer: () => invoke("get_update_offer"),
+    onUpdateOffer: (cb) => {
+      const un = event.then((e) => e.listen<UpdateInfo | null>("update_offer", (ev) => cb(ev.payload)));
+      return () => void un.then((f) => f());
+    },
+    dismissUpdate: () => invoke("dismiss_update"),
     openReleasePage: (url) => invoke("open_release_page", { url }),
     getClock: () => invoke("get_clock"),
     dismissClock: (card) => invoke("dismiss_clock", { card }),

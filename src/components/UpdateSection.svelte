@@ -1,29 +1,27 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { ipc, type UpdateChannel, type UpdateInfo } from "../lib/ipc";
+  import { update } from "../lib/state/update.svelte";
 
   let version = $state("");
   let sha = $state("");
   let channel = $state<UpdateChannel>("stable");
   let info = $state<UpdateInfo | null>(null);
   let checking = $state(false);
-  let installing = $state(false);
-  let progress = $state("");
   let error = $state<string | null>(null);
 
   onMount(() => {
-    const off = ipc.onUpdateProgress((t) => (progress = t));
     void (async () => {
       [version, sha] = await ipc.getBuildInfo();
       channel = await ipc.getUpdateChannel();
       await check();
     })();
-    return off;
   });
 
   async function check() {
     checking = true;
     error = null;
+    update.error = null;
     try {
       info = await ipc.checkUpdate(channel);
     } catch (e) {
@@ -35,24 +33,9 @@
   }
 
   function setChannel(c: UpdateChannel) {
-    if (c === channel || installing) return;
+    if (c === channel || update.installing) return;
     channel = c;
     void check();
-  }
-
-  async function install() {
-    if (!info?.asset) return;
-    installing = true;
-    error = null;
-    progress = "Starting…";
-    try {
-      await ipc.installUpdate(info.platform, info.asset);
-      // On success the app restarts before this returns.
-    } catch (e) {
-      error = String(e);
-      installing = false;
-      progress = "";
-    }
   }
 </script>
 
@@ -73,12 +56,12 @@
   </div>
 </div>
 <div class="status">
-  {#if installing}
-    <span class="msg">{progress}</span>
+  {#if update.installing}
+    <span class="msg">{update.progress}</span>
   {:else if checking}
     <span class="msg dim">Checking…</span>
-  {:else if error}
-    <span class="msg warn">{error}</span>
+  {:else if error ?? update.error}
+    <span class="msg warn">{error ?? update.error}</span>
     <button class="cmd" onclick={check}>RETRY</button>
   {:else if info}
     {#if info.platform === "unsupported"}
@@ -86,7 +69,7 @@
     {:else if info.available}
       <span class="msg new">{info.latest} is available</span>
       <button class="cmd" onclick={() => ipc.openReleasePage(info!.releaseUrl)}>NOTES</button>
-      <button class="cmd primary" onclick={install}>UPDATE</button>
+      <button class="cmd primary" onclick={() => update.install(info!)}>UPDATE</button>
     {:else if !info.latest}
       <span class="msg dim">{channel === "edge" ? "No build from main yet." : "No release yet."}</span>
       <button class="cmd" onclick={check}>CHECK</button>

@@ -106,9 +106,10 @@ from source (below).
 
   <img src="docs/screenshot-phone.png" alt="Phone remote" width="300">
 
-- **Updates in the app** — Settings → Updates checks GitHub and installs the
-  new version with one click (Arch and Debian; password prompt, then a
-  restart). Follow the releases, or every push to main
+- **Updates in the app** — a banner in the window tells you when there is a new
+  version, and one click installs it (Arch and Debian; password prompt, then a
+  restart). Settings → Updates checks by hand and picks what to follow: the
+  releases, or every push to main
 - **Clock helper** — a device that crackles or sounds like a robot because it
   follows another device's clock (common with wireless USB headsets) is
   detected; one click lets it set the clock instead — or, if what it follows

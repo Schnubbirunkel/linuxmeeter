@@ -1,5 +1,9 @@
 Fork of [dslapelis/linuxmeeter](https://github.com/dslapelis/linuxmeeter).
 
+## New in 0.6.13
+
+- **Linuxmeeter tells you about updates.** It looks for a new version shortly after starting and every three hours, on the channel chosen in Settings, and shows a banner at the top of the window. UPDATE installs it right there, NOTES opens the release page, LATER hides that version until the next start. While the window is hidden you get one desktop notification per version instead (if notifications are on).
+
 ## New in 0.6.12
 
 - **Programs stay on their strip when PipeWire restarts.** They come back a moment before Linuxmeeter's devices do, so a browser you had put on the second strip landed on the default one until it started a new stream. Linuxmeeter now remembers which of its devices each program was on and moves it back within the first minute after reconnecting.

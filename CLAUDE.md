@@ -287,6 +287,9 @@ tag with `LM_BUILD_VERSION`, "edge" compares the commit in `linuxmeeter-edge-<ar
 with `LM_BUILD_SHA` (both set by `src-tauri/build.rs` from CI env or git). It downloads
 the platform's package, checks GitHub's sha256 `digest`, installs with `pkexec`, and
 restarts via `--replace <pid>` (the new process waits for the old one and its devices).
+`update_watch.rs` runs the same check 15 s after start and every 3 h; an update shows as
+`UpdateBanner` (`update_offer` event; LATER hides that version until a restart) and, while the
+window is hidden, as one notification. Banner and settings share the install in `update.svelte.ts`.
 CI publishes every push to main to the rolling `edge` pre-release with package version
 `<pkgver>.r<commit count>`; a new `pkgver` also makes a numbered release.
 
