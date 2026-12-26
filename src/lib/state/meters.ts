@@ -13,7 +13,7 @@
  *   - it redraws only the meters whose displayed values actually moved;
  *   - once nothing is moving it stops entirely, and `ingestFrame` restarts it
  *     when a target changes;
- *   - it does not run while the document is hidden.
+ *   - it does not run while the window is minimized or in the tray.
  *
  * Changes below EPSILON_DB cannot move a meter by a whole pixel, so they are
  * absorbed rather than drawn — that is what lets a silent or steady signal
@@ -221,12 +221,33 @@ export function registerRenderer(key: MeterKey, draw: () => void): () => void {
   };
 }
 
+/** `document.hidden` alone misses a minimized window on Wayland, so the shell
+ *  reports what it sees as well (visibility.rs). */
+let windowVisible = true;
+function asleep(): boolean {
+  return !windowVisible || (typeof document !== "undefined" && document.hidden);
+}
+
+export function setWindowVisible(visible: boolean): void {
+  windowVisible = visible;
+  wake();
+}
+
+/** Back on screen: repaint unconditionally. WebKit may have dropped the canvas
+ *  backing stores while the view was unmapped, and a silent or steady mixer
+ *  would otherwise never move enough to redraw them. */
+function wake(): void {
+  if (asleep()) return;
+  for (const s of states.values()) s.dirty = true;
+  startLoop();
+}
+
 let running = false;
 let lastTime = 0;
 
 function startLoop(): void {
   if (running || renderers.size === 0) return;
-  if (typeof document !== "undefined" && document.hidden) return;
+  if (asleep()) return;
   running = true;
   lastTime = performance.now();
   requestAnimationFrame(tick);
@@ -302,7 +323,7 @@ export function advanceDisplay(s: MeterState, dt: number, vu = vuOn): boolean {
 }
 
 function tick(now: number): void {
-  if (renderers.size === 0 || (typeof document !== "undefined" && document.hidden)) {
+  if (renderers.size === 0 || asleep()) {
     running = false;
     return;
   }
@@ -351,12 +372,5 @@ function tick(now: number): void {
 }
 
 if (typeof document !== "undefined") {
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) return;
-    // Coming back from the tray, repaint unconditionally: WebKit may have
-    // dropped the canvas backing stores while the view was unmapped, and a
-    // silent or steady mixer would otherwise never move enough to redraw them.
-    for (const s of states.values()) s.dirty = true;
-    startLoop();
-  });
+  document.addEventListener("visibilitychange", wake);
 }

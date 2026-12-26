@@ -9,6 +9,7 @@ mod settings;
 mod shortcuts;
 mod update_watch;
 mod updater;
+mod visibility;
 mod volkeys;
 
 use std::collections::VecDeque;
@@ -640,14 +641,18 @@ fn set_default_output(data: tauri::State<AppData>, on: bool) -> Result<(), Strin
     send(&data, EngineCommand::SetDefaultOutput { on })
 }
 
-/// Start/stop meter frames to follow window visibility. Each frame costs a
-/// script evaluation in the webview plus a canvas repaint per meter, so a
-/// mixer parked in the tray should not be paying for either.
-fn set_meters<R: tauri::Runtime, M: Manager<R>>(manager: &M, on: bool) {
-    WINDOW_METERS.store(on, std::sync::atomic::Ordering::Relaxed);
-    if let Some(data) = manager.try_state::<AppData>() {
-        apply_meters(&data.cmd_tx);
-    }
+/// Start/stop meter frames and drawing to follow window visibility. Each frame
+/// costs a script evaluation in the webview plus a canvas repaint per meter, so a
+/// mixer that is minimized or in the tray should not be paying for either.
+fn follow_visibility(app: &tauri::AppHandle) -> tauri::Result<()> {
+    let Some(w) = app.get_webview_window("main") else { return Ok(()) };
+    let app = app.clone();
+    visibility::watch(&w.gtk_window()?, move |visible| {
+        WINDOW_METERS.store(visible, std::sync::atomic::Ordering::Relaxed);
+        apply_meters(&app.state::<AppData>().cmd_tx);
+        let _ = app.emit("window_visible", visible);
+    });
+    Ok(())
 }
 
 fn show_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
@@ -655,7 +660,6 @@ fn show_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
-        set_meters(app, true);
     }
 }
 
@@ -1218,7 +1222,10 @@ fn main() {
                             }
                             EngineEvent::Meters(f) => {
                                 pump_remote.publish_meters(&f);
-                                let _ = handle.emit("meters", &f);
+                                // With a phone connected, frames keep coming for it alone.
+                                if WINDOW_METERS.load(std::sync::atomic::Ordering::Relaxed) {
+                                    let _ = handle.emit("meters", &f);
+                                }
                             }
                         }
                     }
@@ -1345,10 +1352,10 @@ fn main() {
             }));
             app.manage(ctl);
 
+            follow_visibility(app.handle())?;
             if std::env::args().any(|a| a == "--minimized") {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.hide();
-                    set_meters(app, false);
                 }
             }
             Ok(())
@@ -1361,11 +1368,10 @@ fn main() {
                     window.app_handle().exit(0);
                     return;
                 }
-                // Close-to-tray: keep the mixer (and its devices) alive, but
-                // stop metering — nothing can see it.
+                // Close-to-tray: keep the mixer (and its devices) alive.
+                // `follow_visibility` stops the metering.
                 api.prevent_close();
                 let _ = window.hide();
-                set_meters(window, false);
             }
         })
         .build(tauri::generate_context!())

@@ -1,5 +1,10 @@
 Fork of [dslapelis/linuxmeeter](https://github.com/dslapelis/linuxmeeter).
 
+## New in 0.6.15
+
+- **Minimized means off.** Minimizing the window now stops the animations and the level data completely, as closing it to the tray already did. Before, they kept running, on Wayland at almost the full cost. The same happens on Wayland when the desktop does not show the window for another reason, for example on another virtual desktop. Everything runs again as soon as the window is back. Audio is not affected.
+- With the phone remote connected, a hidden window no longer receives level data either.
+
 ## New in 0.6.14
 
 - **Themes.** Settings → Theme has four new looks besides the standard one: **Silver 82 (dark)**, a hi-fi rack in dark brushed metal with a spectrum display per channel (measured from the audio, not made up), **Phosphor terminal**, a green tube monitor with a level trace in the title bar, **RGB night**, where every channel has its own colour and light behind it that follows the level, and **Console 78**, a studio desk with wooden cheeks, lit buttons and swinging VU needles. The choice applies at once and is remembered.

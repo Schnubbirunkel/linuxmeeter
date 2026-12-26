@@ -183,7 +183,7 @@ are needed:
   interpolates between frames that already arrived);
 - only meters whose displayed values actually moved are redrawn (`MeterState.dirty`);
 - when a tick draws nothing the loop *stops*, and `ingestFrame` / `markDirty` restart it;
-- it does not run while `document.hidden`.
+- it does not run while the window is off screen (`document.hidden` or `setWindowVisible(false)`).
 
 Movement is judged against `EPSILON_DB` (0.1 dB — sub-pixel at the rendered scale), which
 is what stops noise-floor jitter from waking the loop on a silent mixer. The peak and
@@ -194,7 +194,10 @@ Anything that clears a canvas outside the loop (backing-store resize, coming bac
 off-screen) owes a `markDirty(key)` — the loop will not repaint it otherwise.
 
 Symmetrically on the backend: `EngineCommand::SetMetersEnabled` gates the 30 Hz drain,
-and `src-tauri/src/main.rs` turns it off whenever the window is hidden. Every emitted
+and `follow_visibility` in `src-tauri/src/main.rs` turns it off whenever the window is hidden
+or minimized (`visibility.rs`, also sent to the frontend as `window_visible`). GTK 3 is never told
+about minimizing on Wayland, so there `visibility.rs` requests a frame every second; one that does
+not come means nobody sees the window, and its late arrival is the wake-up. Every emitted
 frame costs a `webkit_web_view_run_javascript` (Tauri emits events by compiling a fresh
 script string), so a mixer parked in the tray should not be producing them. Audio is
 unaffected either way — the taps keep accumulating, which is why re-enabling drains and

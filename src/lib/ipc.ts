@@ -140,6 +140,8 @@ export interface Ipc {
   onMeters(cb: (frame: MeterFrame) => void): () => void;
   /** Backend-initiated state changes (device hotplug, external volume change…). */
   onStateChanged(cb: (state: AppState) => void): () => void;
+  /** The window left the screen (minimized, tray) or came back. */
+  onWindowVisible(cb: (visible: boolean) => void): () => void;
 }
 
 export const IS_TAURI = "__TAURI_INTERNALS__" in window;
@@ -232,6 +234,10 @@ function tauriIpc(): Ipc {
     },
     onStateChanged: (cb) => {
       const un = event.then((e) => e.listen<AppState>("state_changed", (ev) => cb(ev.payload)));
+      return () => void un.then((f) => f());
+    },
+    onWindowVisible: (cb) => {
+      const un = event.then((e) => e.listen<boolean>("window_visible", (ev) => cb(ev.payload)));
       return () => void un.then((f) => f());
     },
   };

@@ -14,6 +14,8 @@ tauri = { version = "2", features = ["tray-icon", "image-png"] }
 # StatusNotifierItem backend. The AppIndicator backend Tauri picks by default
 # never reports clicks on Linux, so a left click could only open the menu.
 tray-icon = { version = "0.25", default-features = false, features = ["ksni"] }
+# Window visibility (visibility.rs); the version Tauri itself uses.
+gtk = "0.18"
 lm-protocol = { path = "../crates/lm-protocol" }
 lm-engine = { path = "../crates/lm-engine" }
 pipewire = "0.10"

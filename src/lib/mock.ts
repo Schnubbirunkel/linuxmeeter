@@ -458,4 +458,6 @@ export const mockIpc: Ipc = {
     stateSubs.add(cb);
     return () => stateSubs.delete(cb);
   },
+  // A browser tab reports this itself (document.hidden).
+  onWindowVisible: () => () => {},
 };

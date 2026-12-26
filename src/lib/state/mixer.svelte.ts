@@ -6,7 +6,7 @@
  */
 import { CH_NULL, type AppState, type BusId, type BusState, type ChannelPair, type StripKind, type CompParams, type DeviceInfo, type EqParams, type GateParams, type LimiterParams, type StripState } from "../types";
 import { ipc, type Target } from "../ipc";
-import { ingestFrame } from "./meters";
+import { ingestFrame, setWindowVisible } from "./meters";
 
 class MixerStore {
   strips = $state<StripState[]>([]);
@@ -35,6 +35,7 @@ class MixerStore {
         this.buses.map((x) => x.id),
       ),
     );
+    ipc.onWindowVisible(setWindowVisible);
     // The engine builds its PipeWire graph asynchronously at startup, which
     // can take a while (no sound card yet): the first state then arrives as
     // an event, so listen before asking.

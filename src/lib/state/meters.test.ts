@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   advance,
   advanceDisplay,
@@ -7,6 +7,8 @@ import {
   clearClip,
   getMeter,
   ingestFrame,
+  registerRenderer,
+  setWindowVisible,
   VU_REF_DB,
   vuDeflection,
 } from "./meters";
@@ -199,5 +201,33 @@ describe("theme displays", () => {
     let n = 0;
     while (advanceDisplay(m, 1 / 30, false)) expect(n++).toBeLessThan(90);
     expect(bandRow(m.bands[0]!)).toBe(0);
+  });
+});
+
+describe("window visibility", () => {
+  it("draws nothing while the window is off screen and repaints everything on return", () => {
+    const queued: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => queued.push(cb));
+    let now = performance.now();
+    const run = (frames: number) => {
+      for (let i = 0; i < frames; i++) for (const cb of queued.splice(0)) cb((now += 50));
+    };
+    const draw = vi.fn();
+    const unregister = registerRenderer("s:77", draw);
+    run(1);
+    expect(draw).toHaveBeenCalledTimes(1);
+
+    setWindowVisible(false);
+    ingestFrame(frame([[-6, -6, -9, -9]]), [77], []);
+    run(5);
+    expect(draw).toHaveBeenCalledTimes(1);
+    expect(queued).toHaveLength(0);
+
+    setWindowVisible(true);
+    run(1);
+    expect(draw).toHaveBeenCalledTimes(2);
+
+    unregister();
+    vi.unstubAllGlobals();
   });
 });
