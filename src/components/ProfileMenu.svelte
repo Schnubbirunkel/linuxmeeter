@@ -163,7 +163,7 @@
   }
   .del:hover {
     background: var(--mute);
-    color: #fff;
+    color: var(--on-state, #fff);
   }
   .taken {
     padding: 3px 7px;

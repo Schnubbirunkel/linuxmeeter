@@ -71,6 +71,7 @@
       trough: col("--bg-0"),
       green: col("--meter-green"),
       red: col("--meter-red"),
+      line: col("--line"),
       dim: col("--text-3"),
       text: col("--text-1"),
     };
@@ -94,7 +95,7 @@
       if (level > DB_MIN) {
         const x = xFor(Math.min(0, level));
         const y = yFor(Math.max(DB_MIN, Math.min(0, transfer(Math.min(0, level)))));
-        lc.strokeStyle = "rgba(255,255,255,0.18)";
+        lc.strokeStyle = `rgba(${c.line},0.18)`;
         lc.lineWidth = 1;
         lc.beginPath();
         lc.moveTo(Math.round(x) + 0.5, CH);
@@ -160,12 +161,13 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const css = getComputedStyle(document.documentElement);
     const col = (n: string) => css.getPropertyValue(n).trim();
+    const line = col("--line");
 
     ctx.fillStyle = col("--bg-0");
     ctx.fillRect(0, 0, CW, CH);
 
     // grid every 12 dB + unity diagonal
-    ctx.strokeStyle = "rgba(255,255,255,0.05)";
+    ctx.strokeStyle = `rgba(${line},0.05)`;
     ctx.lineWidth = 1;
     for (let db = -48; db < 0; db += 12) {
       const x = Math.round(xFor(db)) + 0.5;
@@ -177,7 +179,7 @@
       ctx.lineTo(CW, y);
       ctx.stroke();
     }
-    ctx.strokeStyle = "rgba(255,255,255,0.12)";
+    ctx.strokeStyle = `rgba(${line},0.12)`;
     ctx.setLineDash([3, 3]);
     ctx.beginPath();
     ctx.moveTo(xFor(DB_MIN), yFor(DB_MIN));
@@ -435,7 +437,7 @@
     position: fixed;
     inset: 0;
     z-index: 40;
-    background: rgba(10, 11, 13, 0.7);
+    background: var(--scrim);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -481,7 +483,7 @@
   }
   .closebtn:hover {
     background: var(--mute);
-    color: #fff;
+    color: var(--on-state, #fff);
   }
   .sep {
     height: 1px;

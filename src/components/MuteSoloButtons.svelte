@@ -37,12 +37,12 @@
   }
   .msbtn.m.active {
     background: var(--mute);
-    color: #1a0506;
+    color: var(--on-state, #1a0506);
     border-color: var(--mute);
   }
   .msbtn.s.active {
     background: var(--solo);
-    color: #1a1002;
+    color: var(--on-state, #1a1002);
     border-color: var(--solo);
   }
 </style>

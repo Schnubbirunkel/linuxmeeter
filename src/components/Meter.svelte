@@ -27,10 +27,13 @@
     red: "#FF453A",
     hold: "rgba(255,255,255,0.85)",
     clip: "#FF2E43",
+    clipOff: "rgba(255,255,255,0.05)",
+    tick: "rgba(255,255,255,0.06)",
   };
 
   function readColors() {
     const css = getComputedStyle(canvas);
+    const line = css.getPropertyValue("--line").trim();
     colors = {
       trough: css.getPropertyValue("--bg-0").trim(),
       green: css.getPropertyValue("--meter-green").trim(),
@@ -38,6 +41,8 @@
       red: css.getPropertyValue("--meter-red").trim(),
       hold: css.getPropertyValue("--meter-peak").trim(),
       clip: css.getPropertyValue("--clip").trim(),
+      clipOff: `rgba(${line},0.05)`,
+      tick: `rgba(${line},0.06)`,
     };
   }
 
@@ -131,7 +136,7 @@
       const yFor = (db: number) => barTop + (1 - Math.max(0, Math.min(1, (db + 60) / 60))) * barH;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const drawClip = () => {
-        ctx.fillStyle = state.clip ? colors.clip : "rgba(255,255,255,0.05)";
+        ctx.fillStyle = state.clip ? colors.clip : colors.clipOff;
         ctx.fillRect(0, 0, W, CLIP_H);
         // Below the clip point the same lamp glows with the signal.
         if (!state.clip) {
@@ -148,7 +153,7 @@
       }
       ctx.fillStyle = colors.trough;
       ctx.fillRect(0, 0, W, H);
-      ctx.fillStyle = "rgba(255,255,255,0.06)";
+      ctx.fillStyle = colors.tick;
       for (const t of [-6, -18, -40]) ctx.fillRect(0, Math.round(yFor(t)), W, 1);
 
       for (let ch = 0; ch < 2; ch++) {

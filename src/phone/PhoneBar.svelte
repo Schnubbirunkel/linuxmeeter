@@ -158,6 +158,6 @@
   .topbar .mics.muted {
     background: var(--mute);
     border-color: var(--mute);
-    color: #fff;
+    color: var(--on-state, #fff);
   }
 </style>

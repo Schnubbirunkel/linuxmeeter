@@ -306,7 +306,7 @@
     position: fixed;
     inset: 0;
     z-index: 40;
-    background: rgba(10, 11, 13, 0.7);
+    background: var(--scrim);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -346,7 +346,7 @@
   }
   .closebtn:hover {
     background: var(--mute);
-    color: #fff;
+    color: var(--on-state, #fff);
   }
   .setting {
     display: flex;

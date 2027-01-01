@@ -10,6 +10,10 @@
   --border-0: #26282F;
   --border-1: #34373F;
   --hl-top: rgba(255, 255, 255, 0.05);
+  /* lines and faint fills on dark surfaces: an RGB triplet, each use sets its opacity */
+  --line: 255, 255, 255;
+  /* what lies behind an open panel */
+  --scrim: rgba(10, 11, 13, 0.7);
 
   /* ---- text ---- */
   --text-1: #E8EAED;
@@ -31,6 +35,8 @@
   --clip:        #FF2E43;
   --mute:        #E5484D;
   --solo:        #FFB224;
+  /* --on-state is the text on --mute and --solo; optional for a theme.
+     While it is unset every place keeps its own colour, given as the var() fallback. */
   --focus-ring:  var(--accent);
 
   /* ---- layout ---- */
