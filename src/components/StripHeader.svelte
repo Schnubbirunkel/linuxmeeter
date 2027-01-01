@@ -253,7 +253,7 @@
   }
   .rm.armed {
     background: var(--mute);
-    color: #fff;
+    color: var(--on-state, #fff);
   }
   .name.renamable {
     cursor: text;

@@ -1,5 +1,6 @@
 /* The optional looks (Settings → Theme). Each one sets the tokens, which is all
-   the panels, menus and banners need, and then dresses the mixer itself.
+   the panels, menus and banners need, and then dresses the mixer itself; the
+   colour-only ones at the end stop at the tokens.
    What moves is drawn on the meters' canvases (lib/themes.ts); nothing here
    animates, and nothing lies on top of the whole window: the meters repaint
    30 times a second, and everything above them would be blended each time. */
@@ -803,4 +804,66 @@
 }
 :root[data-theme="console"] .banner :is(.text, .btn) {
   font-size: 13.5px;
+}
+
+/* ======================= Catppuccin Mocha ======================== */
+/* Catppuccin, MIT. Colour-only: layout, fonts and meters are Standard's. */
+:root[data-theme="catppuccin-mocha"] {
+  --bg-0: #11111b;
+  --bg-1: #181825;
+  --bg-2: #1e1e2e;
+  --bg-3: #313244;
+  --bg-4: #45475a;
+  --border-0: #313244;
+  --border-1: #45475a;
+  --hl-top: rgba(205, 214, 244, 0.05);
+  --line: 205, 214, 244;
+  --scrim: rgba(17, 17, 27, 0.7);
+  --text-1: #cdd6f4;
+  --text-2: #a6adc8;
+  --text-3: #6c7086;
+  --accent: #cba6f7;
+  --accent-hi: #f5c2e7;
+  --accent-lo: #b4befe;
+  --accent-glow: rgba(203, 166, 247, 0.14);
+  --on-accent: #11111b;
+  --on-state: #11111b;
+  --meter-green: #a6e3a1;
+  --meter-amber: #f9e2af;
+  --meter-red: #eba0ac;
+  --meter-peak: rgba(205, 214, 244, 0.85);
+  --clip: #f38ba8;
+  --mute: #f38ba8;
+  --solo: #f9e2af;
+}
+
+/* ========================== Tokyo Night ========================== */
+/* tokyonight.nvim by folke, "night" style, Apache-2.0. Colour-only. */
+:root[data-theme="tokyo-night"] {
+  --bg-0: #0c0e14;
+  --bg-1: #16161e;
+  --bg-2: #1a1b26;
+  --bg-3: #292e42;
+  --bg-4: #3b4261;
+  --border-0: #292e42;
+  --border-1: #3b4261;
+  --hl-top: rgba(192, 202, 245, 0.05);
+  --line: 192, 202, 245;
+  --scrim: rgba(12, 14, 20, 0.7);
+  --text-1: #c0caf5;
+  --text-2: #a9b1d6;
+  --text-3: #737aa2;
+  --accent: #7aa2f7;
+  --accent-hi: #7dcfff;
+  --accent-lo: #3d59a1;
+  --accent-glow: rgba(122, 162, 247, 0.14);
+  --on-accent: #0c0e14;
+  --on-state: #0c0e14;
+  --meter-green: #9ece6a;
+  --meter-amber: #e0af68;
+  --meter-red: #f7768e;
+  --meter-peak: rgba(192, 202, 245, 0.85);
+  --clip: #db4b4b;
+  --mute: #f7768e;
+  --solo: #e0af68;
 }

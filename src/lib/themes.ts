@@ -6,7 +6,7 @@
  *  only copies the lit part up to the level: two image copies per channel
  *  instead of a hundred rectangles.
  */
-export type ThemeId = "standard" | "silver" | "phosphor" | "rgb" | "console";
+export type ThemeId = "standard" | "silver" | "phosphor" | "rgb" | "console" | "catppuccin-mocha" | "tokyo-night";
 
 /** One segment of a meter column. `db` is the level it stands for. */
 export interface Segment {
@@ -138,6 +138,18 @@ export const THEMES: Theme[] = [
         dot(2.4);
       },
     },
+  },
+  {
+    id: "catppuccin-mocha",
+    name: "Catppuccin Mocha",
+    hint: "Muted pastels on a deep dark base.",
+    preview: { bg: "#181825", panel: "#313244", bars: ["#a6e3a1", "#a6e3a1", "#f9e2af"] },
+  },
+  {
+    id: "tokyo-night",
+    name: "Tokyo Night",
+    hint: "Midnight blue with neon accents.",
+    preview: { bg: "#16161e", panel: "#292e42", bars: ["#9ece6a", "#9ece6a", "#e0af68"] },
   },
 ];
 
