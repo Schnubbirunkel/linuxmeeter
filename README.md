@@ -13,7 +13,7 @@ hardware output, a helper for crackling wireless headsets, backups, in-app updat
 
 ![linuxmeeter](docs/screenshot.png)
 
-Four more looks to choose from in Settings → Theme:
+More looks to choose from in Settings → Theme:
 
 | Silver 82 (dark) | Phosphor terminal |
 |---|---|
@@ -147,8 +147,8 @@ from source (below).
 - **Tray** — left click shows the mixer; the right-click menu mutes all
   microphones, switches profile or quits; close-to-tray and optional autostart keep your devices alive from login
 - **Themes** — the standard look, a dark hi-fi rack with a spectrum per channel,
-  a green terminal, RGB light and a studio desk with VU needles. Animations
-  stop in silence and while the window is hidden
+  a green terminal, RGB light, a studio desk with VU needles, Catppuccin Mocha
+  and Tokyo Night. Animations stop in silence and while the window is hidden
 - **Backup** — export / import every profile and setting as one file
 - **Command line** — `linuxmeeter ctl` controls the running mixer:
   `toggle-mute`, `volume-up|down <channel> [percent]`, `toggle-mute-mics`,

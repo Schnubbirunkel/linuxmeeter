@@ -23,6 +23,14 @@ describe("themes", () => {
     }
   });
 
+  it("gives the colour-only themes the extra colour tokens", () => {
+    const tokens = "line scrim on-state hl-top mute solo clip meter-green meter-amber meter-red meter-peak";
+    for (const id of ["catppuccin-mocha", "tokyo-night"]) {
+      const block = css.split(`:root[data-theme="${id}"] {`)[1]!.split("}")[0]!;
+      for (const t of tokens.split(" ")) expect(block, `${id} --${t}`).toContain(`--${t}:`);
+    }
+  });
+
   it("lights no segment in silence and all of them at full scale", () => {
     expect(litSegments(-90, 40)).toBe(0);
     expect(litSegments(-60, 40)).toBe(0);
