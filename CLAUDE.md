@@ -240,7 +240,10 @@ Gain commands intentionally emit no `State` event from the engine for the same r
 avoids a flash at start) sets `<html data-theme>`. `src/styles/themes.css` sets the tokens per
 theme, which is all that panels, menus and banners need, then dresses `.app`/`.rack`;
 `src/lib/themes.ts` has what is drawn on canvases. A theme switch rebuilds `StripRack` (`{#key}`),
-because meters read colours and sizes once. Keep themes cheap:
+because meters read colours and sizes once. Three tokens keep the shared pieces themeable:
+`--line` is an RGB triplet for lines and faint fills, `--scrim` is what lies behind an open
+panel, and the optional `--on-state` is the text on `--mute` and `--solo` (unset, each place
+keeps its own colour as the var() fallback). Keep themes cheap:
 
 - everything that moves belongs to the meter loop: `registerRenderer` (several per key) or, for
   decoration, `registerScene(draw, everyMs)`, which runs only while the loop does and returns
